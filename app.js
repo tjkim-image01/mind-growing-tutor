@@ -296,13 +296,13 @@
           <h3>💭 오늘의 생각 문제</h3>
           <div class="q-card" style="min-height:0"><div class="q" id="tq">${esc(q)}</div></div>
           <div class="row" style="margin-bottom:12px"><button class="btn ghost small" id="other">🔄 다른 질문</button></div>
-          <label class="f">또는 내가 생각해 보고 싶은 질문 직접 적기<textarea id="own" placeholder="예: 요즘 왜 이렇게 지칠까?"></textarea></label>
+          <label class="f">또는 직접 적기 — 생각해 보고 싶은 질문 · 주제 · 내 생각<textarea id="own" placeholder="예: 요즘 왜 이렇게 지칠까? / 매일 독서와 일기 쓰기가 나에게 주는 것"></textarea></label>
           <button class="btn coral block" id="go">대화 준비하기</button>
         </div>`;
       on("#other", "click", () => { skip++; paintThink(); });
       on("#go", "click", () => {
         const own = $b.querySelector("#own").value.trim(), question = own || q;
-        showReady(k, [...A.thinkGuide, "", "개인정보(실명·주소·연락처)는 묻지 마.", "", `오늘의 질문: ${question}`].join("\n"), question,
+        showReady(k, [...A.thinkGuide, "", "개인정보(실명·주소·연락처)는 묻지 마.", "", own ? `오늘 생각해 볼 것 (내가 적은 질문·주제·생각): ${question}` : `오늘의 질문: ${question}`].join("\n"), question,
           "AI 챗봇 새 대화에 붙여 넣고, 떠오르는 대로 솔직하게 대답해 보세요.");
       });
     }
@@ -581,7 +581,7 @@
       <div class="card"><h3>지금 되는 것</h3><ul class="check-list"><li>학년별 오늘의 문제 (또는 직접 적기)</li><li>어른 모드: 부모 연습 · 생각 문제 · 배우는 어른</li><li>앱 의견 남기기</li><li>튜터 지침 + 문제를 한 번에 복사</li><li>시연 대화 다시 보기</li><li>막힌 곳 기록 · 모아 보기 · 내보내기</li><li>식탁 질문 15분, 스크린 시간표</li><li>안드로이드 · 아이폰 · PC 설치</li></ul></div>
       <div class="card"><h3>다음 단계</h3><ul class="steps"><li>앱 안에서 바로 AI 튜터와 대화</li><li>대화 끝 기록 카드를 AI가 자동으로</li><li>부모 구글 로그인, 폰·PC 같은 기록</li></ul></div>
       <div class="card"><h3>개인정보</h3><p class="note" style="margin:0">아이 실명·사진·학교는 받지 않아요. 별명과 학년만 이 기기 브라우저에 저장되고, 어디로도 보내지 않아요.</p></div>
-      <p class="note">버전 v3 · 2026-11-28</p>`);
+      <p class="note">버전 v4 · 2026-11-28</p>`);
   };
 
   // ---------- 서비스 워커 (오프라인 · 설치) ----------
