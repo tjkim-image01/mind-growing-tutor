@@ -12,7 +12,7 @@
   const load = () => {
     try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; }
   };
-  let S = Object.assign({ kids: [], cur: null, records: [], sched: null }, load());
+  let S = Object.assign({ kids: [], cur: null, records: [], sched: null, feedback: [], adultKind: {} }, load());
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("이 브라우저에서는 저장이 안 돼요"); } };
   const kid = () => S.kids.find(k => k.id === S.cur) || null;
   // 이름 + 가/이가 (받침 있으면 '민준이가', 없으면 '지유가')
@@ -60,10 +60,11 @@
     top("누가 공부하나요?", S.kids.length > 0);
     const list = S.kids.map(k => `<button class="tile wide" data-id="${k.id}"><span class="ic">🧒</span><div><b>${esc(k.name)}</b><br><span>${esc(k.grade)}</span></div></button>`).join("");
     h(`
-      <div class="hello"><h2>반가워요!</h2><p>공부할 아이를 고르거나 새로 만들어 주세요.</p></div>
+      <div class="intro">🌱 <b>마인드 그로잉 튜터</b>는 AI가 정답을 주는 대신, 질문으로 스스로 생각하게 돕는 우리 집 튜터예요.</div>
+      <div class="hello"><h2>반가워요!</h2><p>공부할 사람을 고르거나 새로 만들어 주세요. 어른은 학년에서 '어른'을 고르면 어른 모드가 열려요.</p></div>
       ${list ? `<div class="menu" style="margin-bottom:16px">${list}</div>` : ""}
       <div class="card">
-        <h3>아이 추가</h3>
+        <h3>사람 추가</h3>
         <label class="f">별명 (실명 대신 별명을 써 주세요)<input id="kname" maxlength="12" placeholder="예: 지유" autocomplete="off"></label>
         <label class="f">학년<select id="kgrade">${T.grades.map(g => `<option ${g === "초6" ? "selected" : ""}>${g}</option>`).join("")}</select></label>
         <button class="btn coral block" id="kadd">추가하고 시작</button>
@@ -84,15 +85,19 @@
     top("마인드 그로잉 튜터", false);
     const n = S.records.filter(r => r.kid === k.id).length;
     h(`
-      <div class="hello"><h2>${esc(k.name)}, 오늘은 어떤 생각을 해 볼까?</h2><p>${esc(k.grade)} · 기록 ${n}개 · <a href="#kid">아이 바꾸기</a></p></div>
+      <div class="intro">🌱 <b>마인드 그로잉 튜터</b>는 정답 대신 질문으로 생각을 키워요. 오늘의 문제를 풀고, 어디서 막혔는지 남겨 보세요.</div>
+      <div class="hello"><h2>${esc(k.name)}, 오늘은 어떤 생각을 해 볼까?</h2><p>${esc(k.grade)} · 기록 ${n}개 · <a href="#kid">사람 바꾸기</a></p></div>
       <div class="menu">
-        <button class="tile wide main" data-go="tutor"><span class="ic">💬</span><div><b>튜터와 문제 풀기</b><br><span>📅 오늘의 문제가 기다려요 · 직접 적어도 돼요</span></div></button>
+        ${k.grade === "어른"
+          ? `<button class="tile wide main" data-go="tutor"><span class="ic">🌱</span><div><b>어른 모드</b><br><span>👪 부모 연습 · 💭 생각 문제 · 📚 배우는 어른</span></div></button>`
+          : `<button class="tile wide main" data-go="tutor"><span class="ic">💬</span><div><b>튜터와 문제 풀기</b><br><span>📅 오늘의 문제가 기다려요 · 직접 적어도 돼요</span></div></button>`}
         <button class="tile" data-go="demo"><span class="ic">🍎</span><b>시연 대화 보기</b><span>영상 속 사과·배 문제 대화</span></button>
         <button class="tile" data-go="records"><span class="ic">📒</span><b>기록</b><span>어디서 막혔는지 모아 보기</span></button>
         <button class="tile" data-go="table"><span class="ic">🍽️</span><b>식탁 질문 15분</b><span>정답 없는 질문 + 꼬리질문</span></button>
         <button class="tile" data-go="sched"><span class="ic">🗓️</span><b>스크린 시간표</b><span>하루 3칸, 그림으로 저장</span></button>
         <button class="tile" data-go="install"><span class="ic">📲</span><b>폰에 설치하기</b><span>안드로이드 · 아이폰 · PC</span></button>
         <button class="tile" data-go="about"><span class="ic">ℹ️</span><b>이 앱은?</b><span>시험판 안내</span></button>
+        <button class="tile wide" data-go="feedback"><span class="ic">💌</span><div><b>앱 의견 남기기</b><br><span>불편한 점 · 좋은 점 · 바라는 것 — 가족 시험 의견을 모아요</span></div></button>
       </div>`);
     on("[data-go]", "click", e => go(e.currentTarget.dataset.go));
   };
@@ -165,8 +170,28 @@
   }
   const doneToday = (k, q) => S.records.some(r => r.kid === k.id && r.problem === q && today() === (d => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`)(new Date(r.at)));
 
+  // 2단계 카드: 복사해서 AI에 붙여 넣기 → 기록 남기기
+  function showReady(k, text, problem, how) {
+    const $r = $view.querySelector("#ready");
+    $r.innerHTML = `
+      <div class="card">
+        <h3>2. 복사해서 AI에 붙여 넣기</h3>
+        <div class="prompt-box">${esc(text)}</div>
+        <button class="btn coral block" id="cp">한 번에 복사하기</button>
+        <p class="note" style="margin:10px 0 0">${how || `AI 챗봇 새 대화를 열고 붙여 넣은 뒤, ${esc(ga(k.name))} 직접 대답해 보세요.`}</p>
+      </div>
+      <div class="card">
+        <h3>3. 다 했으면 기록 남기기</h3>
+        <button class="btn block" id="torec">기록 쓰러 가기</button>
+      </div>`;
+    on("#cp", "click", async () => toast((await copy(text)) ? "복사했어요! AI 챗봇에 붙여 넣으세요" : "복사가 안 됐어요. 글을 길게 눌러 복사해 주세요"));
+    on("#torec", "click", () => { try { sessionStorage.setItem("tt-prob", problem); } catch (e) { /* 무시 */ } go("write"); });
+    $r.scrollIntoView({ behavior: "smooth" });
+  }
+
   routes.tutor = () => {
     const k = kid();
+    if (k.grade === "어른") return routes.adult();
     top("튜터와 문제 풀기", true);
     let mode = "daily", skip = 0;
     try { skip = +(sessionStorage.getItem("tt-skip-" + today() + k.id) || 0); } catch (e) { skip = 0; }
@@ -208,22 +233,102 @@
     on("#make", "click", () => {
       const problem = mode === "daily" ? daily(k, skip).q : $view.querySelector("#prob").value.trim();
       if (!problem) return toast("문제를 먼저 적어 주세요");
-      const text = buildPrompt(k, problem);
-      $view.querySelector("#ready").innerHTML = `
-        <div class="card">
-          <h3>2. 복사해서 AI에 붙여 넣기</h3>
-          <div class="prompt-box">${esc(text)}</div>
-          <button class="btn coral block" id="cp">한 번에 복사하기</button>
-          <p class="note" style="margin:10px 0 0">AI 챗봇 새 대화를 열고 붙여 넣은 뒤, ${esc(ga(k.name))} 직접 대답해 보세요.</p>
-        </div>
-        <div class="card">
-          <h3>3. 다 풀었으면 기록 남기기</h3>
-          <button class="btn block" id="torec">기록 쓰러 가기</button>
-        </div>`;
-      on("#cp", "click", async () => toast((await copy(text)) ? "복사했어요! AI 챗봇에 붙여 넣으세요" : "복사가 안 됐어요. 글을 길게 눌러 복사해 주세요"));
-      on("#torec", "click", () => { sessionStorage.setItem("tt-prob", problem); go("write"); });
-      $view.querySelector("#ready").scrollIntoView({ behavior: "smooth" });
+      showReady(k, buildPrompt(k, problem), problem);
     });
+  };
+
+  // ---------- 어른 모드: 부모 연습 · 생각 문제 · 배우는 어른 ----------
+  const A = window.ADULT;
+  routes.adult = () => {
+    const k = kid();
+    top("어른 모드", true);
+    let kind = (S.adultKind && S.adultKind[k.id]) || "parent";
+    let skip = 0;
+    h(`
+      <p class="lead">세 가지 중에 골라 보세요. 언제든 바꿀 수 있어요.</p>
+      <div class="kinds">${A.kinds.map(x => `<button data-kind="${x.id}"><span class="ic">${x.ic}</span><b>${esc(x.name)}</b><span>${esc(x.desc)}</span></button>`).join("")}</div>
+      <div id="body"></div>
+      <div id="ready"></div>`);
+    const $b = $view.querySelector("#body");
+    const pickDaily = list => list[(hash(today() + k.id + kind) + skip) % list.length];
+    const paint = () => {
+      $view.querySelectorAll(".kinds button").forEach(b => b.classList.toggle("on", b.dataset.kind === kind));
+      $view.querySelector("#ready").innerHTML = "";
+      if (kind === "parent") paintParent(); else if (kind === "think") paintThink(); else paintLearn();
+    };
+    on(".kinds button", "click", e => { kind = e.currentTarget.dataset.kind; skip = 0; S.adultKind = S.adultKind || {}; S.adultKind[k.id] = kind; save(); paint(); });
+
+    function paintParent() {
+      const sc = pickDaily(A.parent);
+      $b.innerHTML = `
+        <div class="card">
+          <h3>👪 부모 연습 — 이럴 때 뭐라고 할까?</h3>
+          <div class="problem"><small>${esc(sc.grade)} 아이가 푸는 문제</small>${esc(sc.problem)}</div>
+          <div class="chat"><div class="bub kid"><span class="who">아이</span>${esc(sc.kid)}</div></div>
+          <p class="note" style="margin:0 0 8px">튜터 지침에 가장 맞는 말을 골라 보세요.</p>
+          <div class="choices">${sc.choices.map((c, i) => `<button data-c="${i}">${esc(c)}</button>`).join("")}</div>
+          <div id="why"></div>
+          <div class="row" style="margin-top:12px"><button class="btn ghost small" id="other">🔄 다른 장면</button><button class="btn small" id="role">🎭 AI와 역할극으로 더 연습</button></div>
+        </div>`;
+      on(".choices button", "click", e => {
+        const c = +e.currentTarget.dataset.c, ok = c === sc.best;
+        $b.querySelectorAll(".choices button").forEach((b, i) => { b.disabled = true; b.classList.toggle("best", i === sc.best); b.classList.toggle("pick", i === c && !ok); });
+        $b.querySelector("#why").innerHTML = `<div class="why ${ok ? "ok" : ""}"><b>${ok ? "좋아요! 👏" : "이것도 생각해 볼까요?"}</b><p>${esc(sc.why)}</p></div>`;
+      });
+      on("#other", "click", () => { skip++; paintParent(); });
+      on("#role", "click", () => showReady(k, [
+        `너는 ${sc.grade} 아이 역할을 해 줘. 나는 부모이고, 소크라테스식 튜터처럼 말하는 연습을 하고 있어.`,
+        `문제: ${sc.problem}`,
+        "아이답게 실수도 하고, 가끔 \"몰라요, 그냥 답 알려 주세요\"라고도 해 줘. 답은 한두 문장으로 짧게.",
+        "내가 정답을 바로 알려 주거나, 질문을 한꺼번에 여러 개 하거나, 재능만 칭찬하면 역할을 잠깐 멈추고 [코치]로 한 줄만 알려 줘.",
+        "대화가 끝나면 내 말들을 아래 튜터 지침 다섯 줄로 하나씩 짚어 평가해 줘.",
+        "",
+        ...T.guide,
+        "",
+        `첫 마디(아이): ${sc.kid}`
+      ].join("\n"), "부모 연습: " + sc.kid, "AI 챗봇 새 대화에 붙여 넣으면 AI가 아이 역할을 해요. 튜터처럼 질문해 보세요."));
+    }
+
+    function paintThink() {
+      const q = pickDaily(A.think);
+      $b.innerHTML = `
+        <div class="card">
+          <h3>💭 오늘의 생각 문제</h3>
+          <div class="q-card" style="min-height:0"><div class="q" id="tq">${esc(q)}</div></div>
+          <div class="row" style="margin-bottom:12px"><button class="btn ghost small" id="other">🔄 다른 질문</button></div>
+          <label class="f">또는 내가 생각해 보고 싶은 질문 직접 적기<textarea id="own" placeholder="예: 요즘 왜 이렇게 지칠까?"></textarea></label>
+          <button class="btn coral block" id="go">대화 준비하기</button>
+        </div>`;
+      on("#other", "click", () => { skip++; paintThink(); });
+      on("#go", "click", () => {
+        const own = $b.querySelector("#own").value.trim(), question = own || q;
+        showReady(k, [...A.thinkGuide, "", "개인정보(실명·주소·연락처)는 묻지 마.", "", `오늘의 질문: ${question}`].join("\n"), question,
+          "AI 챗봇 새 대화에 붙여 넣고, 떠오르는 대로 솔직하게 대답해 보세요.");
+      });
+    }
+
+    function paintLearn() {
+      $b.innerHTML = `
+        <div class="card">
+          <h3>📚 무엇을 배워 볼까요?</h3>
+          <div class="topics">${A.learn.map((t, i) => `<button data-t="${i}">${esc(t)}</button>`).join("")}</div>
+          <label class="f">또는 직접 적기<input id="own" placeholder="예: 블로그 글 잘 쓰는 법"></label>
+          <button class="btn coral block" id="go">튜터 준비하기</button>
+        </div>`;
+      let topic = "";
+      on(".topics button", "click", e => {
+        topic = A.learn[+e.currentTarget.dataset.t];
+        $b.querySelectorAll(".topics button").forEach(b => b.classList.toggle("on", b === e.currentTarget));
+        $b.querySelector("#own").value = "";
+      });
+      on("#go", "click", () => {
+        const t = $b.querySelector("#own").value.trim() || topic;
+        if (!t) return toast("배울 주제를 고르거나 적어 주세요");
+        showReady(k, [...A.learnGuide, "", "개인정보(실명·주소·연락처·비밀번호)는 묻지 마.", "", `배우고 싶은 것: ${t}`].join("\n"), "배우는 어른: " + t,
+          "AI 챗봇 새 대화에 붙여 넣으면, 튜터가 지금 아는 만큼부터 물어보며 시작해요.");
+      });
+    }
+    paint();
   };
 
   // ---------- 기록 쓰기 ----------
@@ -275,7 +380,7 @@
       <div class="row" style="margin-top:6px"><button class="btn ghost small" id="exp">기록 파일로 내보내기</button><label class="btn ghost small" style="cursor:pointer">불러오기<input type="file" id="imp" accept="application/json" hidden></label></div>`);
     on(".rec", "click", e => go("rec/" + e.currentTarget.dataset.id));
     on("#exp", "click", () => {
-      const blob = new Blob([JSON.stringify({ app: "mind-growing-tutor", v: 1, kids: S.kids, records: S.records }, null, 1)], { type: "application/json" });
+      const blob = new Blob([JSON.stringify({ app: "mind-growing-tutor", v: 2, kids: S.kids, records: S.records, feedback: S.feedback || [] }, null, 1)], { type: "application/json" });
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
       a.download = `마인드그로잉_기록_${new Date().toISOString().slice(0, 10)}.json`; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -288,6 +393,8 @@
         const ids = new Set(S.records.map(r => r.id)), kids = new Set(S.kids.map(x => x.id));
         j.kids.forEach(x => { if (!kids.has(x.id)) S.kids.push(x); });
         j.records.forEach(r => { if (!ids.has(r.id)) S.records.push(r); });
+        S.feedback = S.feedback || []; const fids = new Set(S.feedback.map(f => f.id));
+        (j.feedback || []).forEach(f => { if (!fids.has(f.id)) S.feedback.push(f); });
         S.records.sort((a, b) => b.at - a.at); save(); toast("불러왔어요"); render();
       } catch (err) { toast("마인드 그로잉 튜터 기록 파일이 아니에요"); }
     });
@@ -402,6 +509,39 @@
   }
   function roundRect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 
+  // ---------- 앱 의견 남기기 (가족 시험) ----------
+  routes.feedback = () => {
+    const k = kid();
+    top("앱 의견 남기기", true);
+    const kinds = ["😣 불편한 점", "😊 좋은 점", "🙏 바라는 것", "💡 아이디어", "🐞 고장"];
+    const list = (S.feedback || []).slice().sort((a, b) => b.at - a.at);
+    h(`
+      <p class="lead">가족 시험 의견을 모아요. 다 적으면 아래 '의견·기록 파일로 보내기'로 파일을 만들어 X PD에게 보내 주세요.</p>
+      <div class="card">
+        <div class="topics" id="fk">${kinds.map((x, i) => `<button data-k="${i}" ${i === 0 ? 'class="on"' : ""}>${x}</button>`).join("")}</div>
+        <label class="f">어느 화면에서? (선택)<select id="fs"><option>전체</option><option>홈</option><option>튜터와 문제 풀기</option><option>오늘의 문제</option><option>어른 모드</option><option>시연 대화</option><option>기록</option><option>식탁 질문</option><option>스크린 시간표</option><option>설치</option></select></label>
+        <label class="f">의견<textarea id="ft" placeholder="예: 오늘의 문제가 너무 쉬워요 / 글씨가 작아요"></textarea></label>
+        <button class="btn coral block" id="fsave">의견 저장</button>
+      </div>
+      ${list.length ? list.map(f => `<div class="card"><div class="note">${fmtDate(f.at)} · ${esc(f.who)} · ${esc(f.screen)}</div><div class="tags" style="margin:4px 0 6px"><span class="tag c">${esc(f.kind)}</span></div><div>${esc(f.text)}</div></div>`).join("") : `<div class="empty">아직 의견이 없어요.</div>`}
+      <button class="btn ghost block" id="fexp">의견·기록 파일로 보내기</button>`);
+    let fk = 0;
+    on("#fk button", "click", e => { fk = +e.currentTarget.dataset.k; $view.querySelectorAll("#fk button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); });
+    on("#fsave", "click", () => {
+      const text = $view.querySelector("#ft").value.trim();
+      if (!text) return toast("의견을 적어 주세요");
+      S.feedback = S.feedback || [];
+      S.feedback.push({ id: uid(), at: Date.now(), who: k.name, kind: kinds[fk], screen: $view.querySelector("#fs").value, text, ver: "v3" });
+      save(); toast("고마워요! 저장했어요"); render();
+    });
+    on("#fexp", "click", () => {
+      const blob = new Blob([JSON.stringify({ app: "mind-growing-tutor", v: 2, kids: S.kids, records: S.records, feedback: S.feedback || [] }, null, 1)], { type: "application/json" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+      a.download = `마인드그로잉_의견_${new Date().toISOString().slice(0, 10)}.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+  };
+
   // ---------- 설치 안내 ----------
   let deferred = null;
   window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferred = e; });
@@ -438,10 +578,10 @@
       <div class="card"><h3>마인드 그로잉 튜터 — 가족 시험판</h3>
         <p>AI가 정답을 주는 대신, 질문으로 아이가 스스로 생각하게 돕는 튜터예요. 에이아이랩 영상 「1억 원 학교 vs 0원 우리 집」에서 만든 지침을 앱으로 옮기는 중이에요.</p>
         <p class="note">지금은 1단계 시험판이에요. 우리 가족이 먼저 써 보고, 다음 단계에서 앱 안 AI 대화와 로그인을 붙여요.</p></div>
-      <div class="card"><h3>지금 되는 것</h3><ul class="check-list"><li>학년별 오늘의 문제 (또는 직접 적기)</li><li>튜터 지침 + 문제를 한 번에 복사</li><li>시연 대화 다시 보기</li><li>막힌 곳 기록 · 모아 보기 · 내보내기</li><li>식탁 질문 15분, 스크린 시간표</li><li>안드로이드 · 아이폰 · PC 설치</li></ul></div>
+      <div class="card"><h3>지금 되는 것</h3><ul class="check-list"><li>학년별 오늘의 문제 (또는 직접 적기)</li><li>어른 모드: 부모 연습 · 생각 문제 · 배우는 어른</li><li>앱 의견 남기기</li><li>튜터 지침 + 문제를 한 번에 복사</li><li>시연 대화 다시 보기</li><li>막힌 곳 기록 · 모아 보기 · 내보내기</li><li>식탁 질문 15분, 스크린 시간표</li><li>안드로이드 · 아이폰 · PC 설치</li></ul></div>
       <div class="card"><h3>다음 단계</h3><ul class="steps"><li>앱 안에서 바로 AI 튜터와 대화</li><li>대화 끝 기록 카드를 AI가 자동으로</li><li>부모 구글 로그인, 폰·PC 같은 기록</li></ul></div>
       <div class="card"><h3>개인정보</h3><p class="note" style="margin:0">아이 실명·사진·학교는 받지 않아요. 별명과 학년만 이 기기 브라우저에 저장되고, 어디로도 보내지 않아요.</p></div>
-      <p class="note">버전 v2 · 2026-11-28</p>`);
+      <p class="note">버전 v3 · 2026-11-28</p>`);
   };
 
   // ---------- 서비스 워커 (오프라인 · 설치) ----------
