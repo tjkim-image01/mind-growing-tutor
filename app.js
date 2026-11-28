@@ -86,7 +86,7 @@
     h(`
       <div class="hello"><h2>${esc(k.name)}, 오늘은 어떤 생각을 해 볼까?</h2><p>${esc(k.grade)} · 기록 ${n}개 · <a href="#kid">아이 바꾸기</a></p></div>
       <div class="menu">
-        <button class="tile wide main" data-go="tutor"><span class="ic">💬</span><div><b>튜터와 문제 풀기</b><br><span>정답 대신 질문으로 — 지침이 이미 들어 있어요</span></div></button>
+        <button class="tile wide main" data-go="tutor"><span class="ic">💬</span><div><b>튜터와 문제 풀기</b><br><span>📅 오늘의 문제가 기다려요 · 직접 적어도 돼요</span></div></button>
         <button class="tile" data-go="demo"><span class="ic">🍎</span><b>시연 대화 보기</b><span>영상 속 사과·배 문제 대화</span></button>
         <button class="tile" data-go="records"><span class="ic">📒</span><b>기록</b><span>어디서 막혔는지 모아 보기</span></button>
         <button class="tile" data-go="table"><span class="ic">🍽️</span><b>식탁 질문 15분</b><span>정답 없는 질문 + 꼬리질문</span></button>
@@ -154,23 +154,59 @@
     `첫 문제: ${problem}`
   ].join("\n");
 
+  // 오늘의 문제: 날짜 + 아이마다 정해지고, "다른 문제"로 넘길 수 있음
+  const B = window.BANK;
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+  const hash = s => { let x = 2166136261; for (const c of s) { x ^= c.charCodeAt(0); x = Math.imul(x, 16777619); } return x >>> 0; };
+  function daily(k, skip) {
+    const band = B.bandOf(k.grade), list = B[band];
+    const i = (hash(today() + k.id) + (skip || 0)) % list.length;
+    return { band, label: B.label[band], q: list[i][0], a: list[i][1], i, n: list.length };
+  }
+  const doneToday = (k, q) => S.records.some(r => r.kid === k.id && r.problem === q && today() === (d => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`)(new Date(r.at)));
+
   routes.tutor = () => {
     const k = kid();
     top("튜터와 문제 풀기", true);
+    let mode = "daily", skip = 0;
+    try { skip = +(sessionStorage.getItem("tt-skip-" + today() + k.id) || 0); } catch (e) { skip = 0; }
     h(`
       <div class="card">
         <h3>튜터 지침 (이미 들어 있어요)</h3>
         <ul class="check-list">${T.guideShort.map(g => `<li>${esc(g)}</li>`).join("")}</ul>
       </div>
       <div class="card">
-        <h3>1. 문제 적기</h3>
-        <label class="f">${esc(ga(k.name))} 풀 문제<textarea id="prob" placeholder="예: 사과 3개와 배 2개를 사면 4,100원이고 …"></textarea></label>
+        <h3>1. 문제 고르기</h3>
+        <div class="seg" role="tablist">
+          <button class="on" data-mode="daily" role="tab">📅 오늘의 문제</button>
+          <button data-mode="own" role="tab">✏️ 직접 적기</button>
+        </div>
+        <div id="pick"></div>
         <button class="btn coral block" id="make">튜터 준비하기</button>
       </div>
       <div id="ready"></div>
       <p class="note">가족 시험판에서는 앱이 직접 AI와 이야기하지 않아요. 지침과 문제를 한 번에 복사해서, 집에서 쓰는 AI 챗봇에 붙여 넣으면 돼요. 다음 단계에서 앱 안에서 바로 대화하게 바꿔요.</p>`);
+    const $pick = $view.querySelector("#pick");
+    const paint = () => {
+      $view.querySelectorAll(".seg button").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
+      if (mode === "daily") {
+        const d = daily(k, skip), done = doneToday(k, d.q);
+        $pick.innerHTML = `
+          <div class="daily">
+            <div class="meta"><span class="tag">${esc(d.label)} 수학</span><span class="tag">${today().replace(/-/g, ". ")}.</span><span class="tag">${d.i + 1} / ${d.n}번</span>${done ? '<span class="tag ok">오늘 풀었어요 ✔</span>' : ""}</div>
+            <p class="dq" id="dq">${esc(d.q)}</p>
+            <details class="ans"><summary>정답 보기 (부모님 확인용)</summary><p>${esc(d.a)}</p></details>
+            <button class="btn ghost small" id="other">🔄 다른 문제로 바꾸기</button>
+          </div>`;
+        on("#other", "click", () => { skip++; try { sessionStorage.setItem("tt-skip-" + today() + k.id, skip); } catch (e) { /* 무시 */ } paint(); });
+      } else {
+        $pick.innerHTML = `<label class="f">${esc(ga(k.name))} 풀 문제 (학교 숙제, 문제집 문제 등)<textarea id="prob" placeholder="예: 사과 3개와 배 2개를 사면 4,100원이고 …"></textarea></label>`;
+      }
+    };
+    on(".seg button", "click", e => { mode = e.currentTarget.dataset.mode; paint(); });
+    paint();
     on("#make", "click", () => {
-      const problem = $view.querySelector("#prob").value.trim();
+      const problem = mode === "daily" ? daily(k, skip).q : $view.querySelector("#prob").value.trim();
       if (!problem) return toast("문제를 먼저 적어 주세요");
       const text = buildPrompt(k, problem);
       $view.querySelector("#ready").innerHTML = `
@@ -402,10 +438,10 @@
       <div class="card"><h3>마인드 그로잉 튜터 — 가족 시험판</h3>
         <p>AI가 정답을 주는 대신, 질문으로 아이가 스스로 생각하게 돕는 튜터예요. 에이아이랩 영상 「1억 원 학교 vs 0원 우리 집」에서 만든 지침을 앱으로 옮기는 중이에요.</p>
         <p class="note">지금은 1단계 시험판이에요. 우리 가족이 먼저 써 보고, 다음 단계에서 앱 안 AI 대화와 로그인을 붙여요.</p></div>
-      <div class="card"><h3>지금 되는 것</h3><ul class="check-list"><li>튜터 지침 + 문제를 한 번에 복사</li><li>시연 대화 다시 보기</li><li>막힌 곳 기록 · 모아 보기 · 내보내기</li><li>식탁 질문 15분, 스크린 시간표</li><li>안드로이드 · 아이폰 · PC 설치</li></ul></div>
+      <div class="card"><h3>지금 되는 것</h3><ul class="check-list"><li>학년별 오늘의 문제 (또는 직접 적기)</li><li>튜터 지침 + 문제를 한 번에 복사</li><li>시연 대화 다시 보기</li><li>막힌 곳 기록 · 모아 보기 · 내보내기</li><li>식탁 질문 15분, 스크린 시간표</li><li>안드로이드 · 아이폰 · PC 설치</li></ul></div>
       <div class="card"><h3>다음 단계</h3><ul class="steps"><li>앱 안에서 바로 AI 튜터와 대화</li><li>대화 끝 기록 카드를 AI가 자동으로</li><li>부모 구글 로그인, 폰·PC 같은 기록</li></ul></div>
       <div class="card"><h3>개인정보</h3><p class="note" style="margin:0">아이 실명·사진·학교는 받지 않아요. 별명과 학년만 이 기기 브라우저에 저장되고, 어디로도 보내지 않아요.</p></div>
-      <p class="note">버전 v1 · 2026-11-28</p>`);
+      <p class="note">버전 v2 · 2026-11-28</p>`);
   };
 
   // ---------- 서비스 워커 (오프라인 · 설치) ----------
