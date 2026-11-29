@@ -117,7 +117,8 @@
     try {
       C.stream = await navigator.mediaDevices.getUserMedia({ audio: wantAudio, video: wantVideo ? { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } } : false });
     } catch (e) {
-      try { C.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e2) { toast("카메라·마이크를 쓸 수 없어요 — 허용했는지 확인해 주세요"); }
+      try { C.stream = await navigator.mediaDevices.getUserMedia({ audio: wantAudio, video: wantVideo }); } catch (e1) { C.stream = null; }
+      if (!C.stream) try { C.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e2) { toast("카메라·마이크를 쓸 수 없어요 — 허용했는지 확인해 주세요"); }
     }
     if (C.stream && set.rec !== "off" && window.MediaRecorder) {
       const kind = set.rec === "video" && C.stream.getVideoTracks().length ? "video" : "audio";
@@ -145,21 +146,29 @@
   }
 
   // 튜터 화면: 영상 파일이 있으면 상태별 영상, 없으면 이름 카드 + 움직임
+  // 영상이 있는 튜터: 네 상태 영상을 겹쳐 미리 불러 두고 보이는 것만 바꿈 (깜빡임 없이)
+  const STATES = ["idle", "talk", "nod", "praise"];
   function stageHTML(t) {
     const f = t.files || {};
     return f.idle
-      ? `<video class="tv" id="tv" src="${esc(f.idle)}" poster="${esc(f.face || "")}" autoplay muted loop playsinline></video>`
+      ? `<div class="tvs" id="tvs">${STATES.filter(k => f[k]).map(k => `<video class="tv${k === "idle" ? " on" : ""}" data-s="${k}" src="${esc(f[k])}" poster="${esc(f.poster || f.face || "")}" muted playsinline preload="auto" ${k === "idle" || k === "talk" ? "loop" : ""} ${k === "idle" ? "autoplay" : ""}></video>`).join("")}</div>`
       : `<div class="avatar" id="av" style="--c:${t.color}">${f.face ? `<img src="${esc(f.face)}" alt="">` : `<span>${esc(t.en.slice(0, 1))}</span>`}<i class="mouth"></i></div>`;
   }
   function act(state) {
     if (!C || !C.alive) return;
-    const t = C.t, f = t.files || {};
     C.state = state;
-    const tv = document.getElementById("tv");
-    if (tv) {
-      const src = f[state] || f.idle;
-      if (src && !tv.src.endsWith(src)) { tv.src = src; tv.play().catch(() => {}); }
-      if (state === "nod" || state === "praise") { clearTimeout(C.actT); C.actT = setTimeout(() => act(C.speaking ? "talk" : "idle"), 2600); }
+    const tvs = document.getElementById("tvs");
+    if (tvs) {
+      const vids = [...tvs.querySelectorAll("video")];
+      const v = vids.find(x => x.dataset.s === state) || vids.find(x => x.dataset.s === "idle");
+      if (!v) return;
+      if (!v.classList.contains("on")) {
+        if (!v.loop || state === "talk") v.currentTime = 0;
+        v.play().catch(() => {});
+        vids.forEach(x => x.classList.toggle("on", x === v));
+      }
+      if (!v.loop) { const me = C; v.onended = () => { if (C === me && C.state === state) act(C.speaking ? "talk" : "idle"); }; }
+      return;
     }
     const av = document.getElementById("av");
     if (av) {
@@ -229,7 +238,7 @@
     M.onLeave(() => { if (C === me) { hangup(); C = null; } });
     h(`
       <div class="monitor">
-        <div class="stage">${stageHTML(t)}
+        <div class="stage${t.files && t.files.idle ? " vid" : ""}">${stageHTML(t)}
           <div class="callbar"><span class="live"></span><b>${esc(t.en)}</b> · ${esc(t.name)}<span class="ct" id="ct">00:00</span></div>
           <video class="selfie" id="me" autoplay muted playsinline hidden></video>
           <div class="cap" id="cap"></div>
