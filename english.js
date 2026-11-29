@@ -9,7 +9,7 @@
   const $view = M.$view;
   const SRc = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = window.speechSynthesis;
-  const ESET_DEF = { tutor: "mia", ko: true, slow: false, cam: true, rec: "off", compare: true };
+  const ESET_DEF = { tutor: "mia", ko: true, slow: false, cam: true, rec: "off", compare: true, asr: "whisper" };
   const eset = () => Object.assign({}, ESET_DEF, S.engSet || {});
   const setE = (k, v) => { S.engSet = Object.assign(eset(), { [k]: v }); save(); };
   const tutorOf = id => E.tutors.find(t => t.id === id) || E.tutors[0];
@@ -159,6 +159,87 @@
     });
   }
 
+  // ---------- 듣기 2: 녹음 → 이 기기에서 Whisper (조금 늦지만 녹음만 되면 채점됨) ----------
+  // 까닭 (2026-11-30 페인터): PC 에서 브라우저 음성 인식이 계속 "못 들었다" — 그런데 내 발음 녹음은 잘 됨.
+  // 브라우저 인식은 다른 마이크를 쓰거나 서버에 못 닿을 때가 있어, 녹음한 소리를 직접 분석한다. 소리는 기기 밖으로 안 나감.
+  const MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+  const ASR_MODEL = MOBILE ? "Xenova/whisper-tiny.en" : "Xenova/whisper-base.en";
+  let asrP = null, asrProg = null, asrReady = false;
+  function loadASR() {
+    if (!asrP) {
+      asrP = import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2").then(T => {
+        T.env.allowLocalModels = false;
+        return T.pipeline("automatic-speech-recognition", ASR_MODEL, { progress_callback: p => { if (asrProg) asrProg(p); } });
+      }).then(p => { asrReady = true; return p; });
+      asrP.catch(() => { asrP = null; });
+    }
+    return asrP;
+  }
+  async function toPCM16k(blob) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = new AC();
+    const buf = await blob.arrayBuffer();
+    const audio = await new Promise((res, rej) => { const p = ac.decodeAudioData(buf, res, rej); if (p && p.catch) p.catch(rej); });
+    try { ac.close(); } catch (e) { /* 무시 */ }
+    const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(audio.duration * 16000)), 16000);
+    const src = off.createBufferSource(); src.buffer = audio; src.connect(off.destination); src.start();
+    return (await off.startRendering()).getChannelData(0);
+  }
+  // 말을 시작했다가 1.2초 조용하면 저절로 멈춤 (최대 10초). 한 번 더 누르면 바로 멈춤.
+  async function recordUtterance(onLevel) {
+    let st;
+    try { st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch (e) { return { err: "not-allowed" }; }
+    const AC = window.AudioContext || window.webkitAudioContext, ac = new AC();
+    const an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaStreamSource(st).connect(an);
+    const data = new Float32Array(an.fftSize);
+    const mime = pickMime("audio"), r = new MediaRecorder(st, mime ? { mimeType: mime } : undefined), ch = [];
+    r.ondataavailable = e => { if (e.data && e.data.size) ch.push(e.data); };
+    return new Promise(res => {
+      let spoke = false, lastLoud = 0, floor = 0, n = 0, tick = null;
+      const t0 = performance.now();
+      const stop = () => { if (r.state !== "inactive") r.stop(); };
+      if (C) C.recStop = stop;
+      r.onstop = () => {
+        clearInterval(tick); if (C) C.recStop = null;
+        st.getTracks().forEach(x => x.stop()); try { ac.close(); } catch (e) { /* 무시 */ }
+        res({ blob: new Blob(ch, { type: r.mimeType || mime || "audio/webm" }), spoke });
+      };
+      r.start();
+      tick = setInterval(() => {
+        an.getFloatTimeDomainData(data);
+        let sum = 0; for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+        const rms = Math.sqrt(sum / data.length), now = performance.now();
+        if (now - t0 < 300) { floor += rms; n++; return; }
+        const th = Math.max(0.012, (floor / Math.max(1, n)) * 3);
+        if (onLevel) onLevel(Math.min(1, rms / (th * 4)), spoke);
+        if (rms > th) { spoke = true; lastLoud = now; }
+        if (spoke && now - lastLoud > 1200) stop();
+        if (now - t0 > (spoke ? 10000 : 7000)) stop();
+      }, 60);
+    });
+  }
+  async function listenWhisper(ui) {
+    if (!navigator.mediaDevices || !window.MediaRecorder) return { err: "audio-capture" };
+    loadASR(); // 녹음하는 동안 모델을 미리 받기 시작
+    const rec = await recordUtterance(ui.level);
+    if (rec.err) return { err: rec.err };
+    if (!rec.spoke || !rec.blob.size) return { err: "no-speech", blob: rec.blob };
+    ui.status(asrReady ? "🎯 내 발음을 확인하는 중…" : "🎯 음성 인식 모델을 받는 중… (처음 한 번만)");
+    asrProg = p => { if (p && p.status === "progress" && p.total > 1e6) ui.status(`🎯 음성 인식 모델을 받는 중… ${Math.round(p.progress || 0)}% (처음 한 번만)`); };
+    try {
+      const asr = await loadASR();
+      ui.status("🎯 내 발음을 확인하는 중…");
+      const pcm = await toPCM16k(rec.blob);
+      const out = await asr(pcm);
+      const text = String((out && out.text) || "").replace(/\[[^\]]*\]|\([^)]*\)/g, "").trim();
+      return { alts: text ? [text] : [], err: text ? "" : "no-speech", blob: rec.blob };
+    } catch (e) {
+      console.warn("whisper", e);
+      return { err: "asr", blob: rec.blob };
+    } finally { asrProg = null; }
+  }
+
   // ---------- 수업 하나 (화상 통화) ----------
   let C = null; // 지금 통화
   function hangup() {
@@ -274,6 +355,9 @@
           <label class="check"><input type="checkbox" id="e-ko" ${set.ko ? "checked" : ""}> 한국어 자막 보기</label>
           <label class="check"><input type="checkbox" id="e-slow" ${set.slow ? "checked" : ""}> 튜터가 천천히 말하기</label>
           <label class="check"><input type="checkbox" id="e-cam" ${set.cam ? "checked" : ""}> 내 얼굴 화면 (카메라)</label>
+          <p class="note" style="margin:4px 0 6px">채점 방식</p>
+          <div class="topics" data-g="asr">${[["whisper", "🎯 정확하게 (추천)"], ["browser", "⚡ 빠르게"]].map(([v, l]) => `<button data-v="${v}" class="${set.asr === v ? "on" : ""}">${l}</button>`).join("")}</div>
+          <p class="note" style="margin:-4px 0 10px">🎯 정확하게 = 내 목소리를 녹음해서 이 기기에서 직접 확인해요 (몇 초 걸림, 처음 한 번 인식 모델 ${MOBILE ? "약 40MB" : "약 80MB"}를 받음, 소리는 밖으로 안 나감). 모든 시도가 '▶ 내 발음'으로 남아요. ⚡ 빠르게 = 브라우저 음성 인식 (구글·애플 서버, 기기에 따라 못 알아들을 수 있음).</p>
           <label class="check"><input type="checkbox" id="e-cmp" ${set.compare ? "checked" : ""}> 🎙 내 발음 녹음 버튼 (녹음해서 튜터 발음과 비교)</label>
           <p class="note" style="margin:4px 0 6px">수업 전체 기록</p>
           <div class="topics" data-g="rec">${[["off", "기록 안 함"], ["audio", "🎙 수업 녹음"], ["video", "🎥 수업 영상 녹화"]].map(([v, l]) => `<button data-v="${v}" class="${set.rec === v ? "on" : ""}">${l}</button>`).join("")}</div>
@@ -294,6 +378,7 @@
     on("#e-slow", "change", e => setE("slow", e.target.checked));
     on("#e-cam", "change", e => setE("cam", e.target.checked));
     on("#e-cmp", "change", e => setE("compare", e.target.checked));
+    on("[data-g=asr] button", "click", e => { const b = e.currentTarget; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); setE("asr", b.dataset.v); });
     on("[data-g=rec] button", "click", e => { const b = e.currentTarget; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); setE("rec", b.dataset.v); });
   };
 
@@ -319,6 +404,7 @@
     on("#slow", "click", () => C && C.lastSay && say(C.lastSay[0], C.lastSay[1], true));
     on("#bye", "click", () => { if (confirm("수업을 끝낼까요? 지금까지 한 것만 저장해요.")) finish(true); });
     await new Promise(r => on("#connect", "click", () => { unlockAudio(t); r(); }));
+    if (eset().asr === "whisper") loadASR();
     if (!C || C !== me || !C.alive) return;
     task(`<p class="note" style="margin:0">연결하는 중…</p>`);
     await openMedia(set);
@@ -369,14 +455,14 @@
         ${kind === "answer" ? `<p class="tip">💡 ${esc(s.hint)} · 예: <b>${esc(s.model)}</b></p>` : ""}
         ${heard != null ? `<div class="heard ${item.pass ? "ok" : ""}"><span>알아들은 말</span><b>${heard ? esc(heard) : "(못 알아들었어요)"}</b>${res ? `<em>${res.score}점</em>` : ""}</div>` : ""}
         ${msg ? `<p class="msg">${msg}</p>` : ""}
-        <button class="mic" id="mic" ${SRc ? "" : "disabled"}><span>🎤</span>${item.tries ? "다시 말하기 (채점)" : "눌러서 말하기 (채점)"}</button>
+        <button class="mic" id="mic" ${SRc || eset().asr === "whisper" ? "" : "disabled"}><span>🎤</span>${item.tries ? "다시 말하기 (채점)" : "눌러서 말하기 (채점)"}</button>
         <div class="row" style="margin-top:10px">
-          ${eset().compare ? `<button class="btn ghost small" id="recme">🎙 내 발음 녹음</button>` : ""}
+          ${eset().compare && eset().asr !== "whisper" ? `<button class="btn ghost small" id="recme">🎙 내 발음 녹음</button>` : ""}
           ${myBlob ? `<button class="btn ghost small" id="mine">▶ 내 발음</button>` : ""}
           <button class="btn ghost small" id="model">🔊 튜터 발음</button>
           <button class="btn ${item.pass ? "coral" : "ghost"} small" id="nx">${item.pass ? "다음 ▶" : "건너뛰기"}</button>
         </div>
-        ${SRc ? "" : `<p class="note">이 브라우저는 채점이 안 돼요. 🔊 듣고 소리 내어 따라 한 다음 '건너뛰기'로 넘어가세요.</p>`}`);
+        ${SRc || eset().asr === "whisper" ? "" : `<p class="note">이 브라우저는 채점이 안 돼요. 🔊 듣고 소리 내어 따라 한 다음 '건너뛰기'로 넘어가세요.</p>`}`);
       if (!el) return;
       on("#model", "click", () => say(kind === "repeat" ? target : s.model, s.ko, true));
       on("#nx", "click", () => { if (C) { act("idle"); next(); } });
@@ -391,19 +477,26 @@
       });
       const startListen = async () => {
         const b = document.getElementById("mic");
-        if (!b || !C || !C.alive || C.sr) return;
-        b.classList.add("on"); b.innerHTML = "<span>👂</span>듣고 있어요… 다 말했으면 한 번 더 누르세요";
+        if (!b || !C || !C.alive || C.sr || C.recStop) return;
+        const W = eset().asr === "whisper";
+        b.classList.add("on"); b.innerHTML = W ? "<span>⏺</span>말해 보세요 — 다 말하면 저절로 멈춰요" : "<span>👂</span>듣고 있어요… 다 말했으면 한 번 더 누르세요";
         stopVoice();
         act("nod");
         const good = kind === "repeat" ? (txt => scoreWords(target, txt).score >= 100) : (txt => accepts(s, txt) && words(txt).length >= 2);
-        const r = await listen(txt => { const hv = document.querySelector(".mic"); if (hv) hv.innerHTML = `<span>👂</span>${esc(txt)} <small>· 다 말했으면 누르기</small>`; }, good);
+        const r = W
+          ? await listenWhisper({
+              level: (v, spoke) => { const hv = document.getElementById("mic"); if (hv) { hv.style.setProperty("--lv", v.toFixed(2)); if (spoke && !hv.dataset.sp) { hv.dataset.sp = "1"; hv.innerHTML = "<span>⏺</span>듣고 있어요… <small>· 다 말했으면 누르기</small>"; } } },
+              status: msg => { const hv = document.getElementById("mic"); if (hv) { hv.classList.add("wait"); hv.innerHTML = `<span>⏳</span>${esc(msg)}`; } }
+            })
+          : await listen(txt => { const hv = document.querySelector(".mic"); if (hv) hv.innerHTML = `<span>👂</span>${esc(txt)} <small>· 다 말했으면 누르기</small>`; }, good);
+        if (r.blob && r.blob.size) lastMine = r.blob;
         const blob = lastMine;
         if (!C || !C.alive) return;
         item.tries++;
         const alts = r.alts || [];
         const again = async () => { if (C && C.alive && item.auto < 2) { item.auto++; await sleep(250); startListen(); } };
         if (!alts.length) {
-          const hard = { "not-allowed": "마이크 권한이 필요해요 — 주소창의 마이크 허용을 확인해 주세요", "service-not-allowed": "이 브라우저에서는 음성 인식이 막혀 있어요", "network": "음성 인식은 인터넷이 필요해요", "audio-capture": "마이크를 찾을 수 없어요" }[r.err];
+          const hard = { "not-allowed": "마이크 권한이 필요해요 — 주소창의 마이크 허용을 확인해 주세요", "service-not-allowed": "이 브라우저에서는 음성 인식이 막혀 있어요", "network": "음성 인식은 인터넷이 필요해요", "audio-capture": "마이크를 찾을 수 없어요", "asr": "음성 인식 모델을 못 받았어요 — 인터넷을 확인하고 다시 눌러 주세요. 설정에서 '빠르게'로 바꿔도 돼요." }[r.err];
           if (hard) return draw(null, "", blob, hard);
           draw(null, "", blob, "못 들었어요 — 다시 들을게요. 💡 마이크 가까이, 또박또박");
           await say(pickOne(E.notHeard), "", false);
@@ -427,7 +520,7 @@
         else if (kind === "repeat") { draw(res, heard, blob, `빨간 단어를 잘 듣고 다시! — ${esc(retry)}`); await say(retry, "", false); await say(target, s.ko, true); await again(); }
         else { draw(null, heard, blob, `이렇게 말해 볼까요? <b>${esc(s.model)}</b>`); await say(`You can say, ${s.model}`, "", eset().slow); await again(); }
       };
-      on("#mic", "click", () => { if (C && C.sr) { try { C.sr.stop(); } catch (x) { /* 무시 */ } return; } item.auto = 0; startListen(); });
+      on("#mic", "click", () => { if (C && C.sr) { try { C.sr.stop(); } catch (x) { /* 무시 */ } return; } if (C && C.recStop) { C.recStop(); return; } item.auto = 0; startListen(); });
     };
     draw(null, null, null, "");
     await say(kind === "repeat" ? `Repeat after me. ${target}` : target, s.ko, eset().slow);
