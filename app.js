@@ -45,7 +45,9 @@
   // ---------- 길찾기 (#home, #demo …) ----------
   const routes = {};
   function go(name) { location.hash = name; }
+  let leaveFn = null;
   function render() {
+    if (leaveFn) { const f = leaveFn; leaveFn = null; try { f(); } catch (e) { /* 무시 */ } }
     const name = (location.hash || "#home").slice(1).split("/")[0];
     const arg = (location.hash || "").split("/")[1];
     if (!kid() && name !== "kid" && name !== "install") return routes.kid();
@@ -94,6 +96,7 @@
           : `<button class="tile wide main" data-go="tutor"><span class="ic">💬</span><div><b>튜터와 문제 풀기</b><br><span>📅 오늘의 문제가 기다려요 · 직접 적어도 돼요</span></div></button>`}
         <button class="tile" data-go="demo"><span class="ic">🍎</span><b>시연 대화 보기</b><span>영상 속 사과·배 문제 대화</span></button>
         <button class="tile" data-go="records"><span class="ic">📒</span><b>기록</b><span>어디서 막혔는지 모아 보기</span></button>
+        <button class="tile wide main eng" data-go="english"><span class="ic">🎥</span><div><b>영어 화상 수업</b><br><span>퓨어데이 튜터와 화상으로 · 따라 말하면 발음 채점 · 녹음·녹화</span></div></button>
         <button class="tile" data-go="table"><span class="ic">🍽️</span><b>식탁 수업 15분</b><span>함께 · 혼자(AI가 반대편) · 녹음 · 결과지</span></button>
         <button class="tile" data-go="sched"><span class="ic">🗓️</span><b>스크린 시간표</b><span>하루 3칸, 그림으로 저장</span></button>
         <button class="tile" data-go="install"><span class="ic">📲</span><b>폰에 설치하기</b><span>안드로이드 · 아이폰 · PC</span></button>
@@ -374,7 +377,7 @@
       </div>
       ${mine.length ? mine.map(r => `
         <div class="card rec" data-id="${r.id}">
-          <div class="d">${fmtDate(r.at)}${r.src === "demo" ? " · 시연 연습" : ""}${r.src === "table" ? ` · 🍽️ 식탁 수업${r.table.mode === "solo" ? " (혼자)" : ""}` : ""}</div>
+          <div class="d">${fmtDate(r.at)}${r.src === "demo" ? " · 시연 연습" : ""}${r.src === "table" ? ` · 🍽️ 식탁 수업${r.table.mode === "solo" ? " (혼자)" : ""}` : ""}${r.src === "english" ? " · 🇺🇸 영어 화상 수업" : ""}</div>
           <div class="p">${esc(r.problem.length > 60 ? r.problem.slice(0, 60) + "…" : r.problem)}</div>
           <div class="tags">${r.stuck ? `<span class="tag c">막힘: ${esc(r.stuck)}</span>` : ""}${r.explained ? '<span class="tag ok">직접 설명 ✔</span>' : ""}</div>
         </div>`).join("") : `<div class="empty">아직 기록이 없어요.<br>튜터와 문제를 풀고 기록을 남겨 보세요.</div>`}
@@ -407,6 +410,7 @@
     if (!r) return go("records");
     const row = (t, v) => v ? `<dl class="kv"><dt>${t}</dt><dd>${esc(v)}</dd></dl>` : "";
     if (r.src === "table" && r.table) return recTable(r, row);
+    if (r.src === "english" && r.eng && window.MGE) return window.MGE.recView(r, row);
     h(`
       <div class="card">
         <div class="note">${fmtDate(r.at)}</div>
@@ -1026,15 +1030,19 @@
       <div class="card"><h3>마인드 그로잉 튜터 — 가족 시험판</h3>
         <p>AI가 정답을 주는 대신, 질문으로 아이가 스스로 생각하게 돕는 튜터예요. 에이아이랩 영상 「1억 원 학교 vs 0원 우리 집」에서 만든 지침을 앱으로 옮기는 중이에요.</p>
         <p class="note">지금은 1단계 시험판이에요. 우리 가족이 먼저 써 보고, 다음 단계에서 앱 안 AI 대화와 로그인을 붙여요.</p></div>
-      <div class="card"><h3>지금 되는 것</h3><ul class="check-list"><li>학년별 오늘의 문제 (또는 직접 적기)</li><li>어른 모드: 부모 연습 · 생각 문제 · 배우는 어른</li><li>앱 의견 남기기</li><li>튜터 지침 + 문제를 한 번에 복사</li><li>시연 대화 다시 보기</li><li>막힌 곳 기록 · 모아 보기 · 내보내기</li><li>식탁 수업 15분: 함께 하기(녹음·영상·자동 받아쓰기 → 끝나면 바로 결과지 설문) · 혼자 하기(AI가 반대편에 서는 교육자)</li><li>스크린 시간표</li><li>안드로이드 · 아이폰 · PC 설치</li></ul></div>
+      <div class="card"><h3>지금 되는 것</h3><ul class="check-list"><li>학년별 오늘의 문제 (또는 직접 적기)</li><li>어른 모드: 부모 연습 · 생각 문제 · 배우는 어른</li><li>앱 의견 남기기</li><li>튜터 지침 + 문제를 한 번에 복사</li><li>시연 대화 다시 보기</li><li>막힌 곳 기록 · 모아 보기 · 내보내기</li><li>식탁 수업 15분: 함께 하기(녹음·영상·자동 받아쓰기 → 끝나면 바로 결과지 설문) · 혼자 하기(AI가 반대편에 서는 교육자)</li><li>🎥 영어 화상 수업: 퓨어데이 튜터 7명 · 대본 수업 6개 · 따라 말하면 발음 채점 · 내 발음 녹음 비교 · 수업 녹음·녹화</li><li>스크린 시간표</li><li>안드로이드 · 아이폰 · PC 설치</li></ul></div>
       <div class="card"><h3>다음 단계</h3><ul class="steps"><li>앱 안에서 바로 AI 튜터와 대화</li><li>대화 끝 기록 카드를 AI가 자동으로</li><li>부모 구글 로그인, 폰·PC 같은 기록</li></ul></div>
       <div class="card"><h3>개인정보</h3><p class="note" style="margin:0">아이 실명·사진·학교는 받지 않아요. 별명·학년·기록은 이 기기 브라우저에만 저장돼요. 식탁 수업의 녹음·영상 파일도 이 기기 안에만 있어요. 단, 자동 받아쓰기를 켜면 말소리가 브라우저 회사(구글·애플)의 음성 인식 서버로 가서 글로 바뀌어요 — 싫으면 설정에서 끄면 돼요.</p></div>
-      <p class="note">버전 v5 · 2026-11-29</p>`);
+      <p class="note">버전 v6 · 2026-11-30</p>`);
   };
+
+  // ---------- 다른 파일(english.js)이 쓰는 도구 ----------
+  window.MG = { routes, S, save, kid, h, on, top, toast, esc, uid, go, render, fmtDate, IDB, mmss, download, extOf, pickMime, copy, $view, onLeave: fn => { leaveFn = fn; } };
 
   // ---------- 서비스 워커 (오프라인 · 설치) ----------
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
   }
-  render();
+  // english.js 등 뒤에 오는 파일이 길을 등록한 다음에 첫 화면을 그림
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", render); else render();
 })();

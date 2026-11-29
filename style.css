@@ -191,3 +191,74 @@ video.media { background: #000; }
 .live-banner { background: #fff1ee; border-color: var(--coral); margin: 0 0 14px; width: 100%; }
 .seg button:disabled { opacity: .55; cursor: default; }
 .topics button:disabled { opacity: .55; cursor: default; }
+
+/* v6 영어 화상 수업 */
+.tile.eng { background: linear-gradient(135deg, #1b2a4a, #3b2f6b); }
+.tutors { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 0 0 14px; }
+.tutors button { background: #fff; border: 1.5px solid var(--line); border-radius: 16px; padding: 12px 10px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.tutors button .face { width: 72px; height: 72px; border-radius: 50%; background: var(--c); color: #fff; font-size: 30px; font-weight: 800; display: grid; place-items: center; overflow: hidden; }
+.tutors button .face img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+.tutors button b { font-size: 15.5px; }
+.tutors button span:not(.face) { font-size: 12px; color: var(--muted); line-height: 1.3; word-break: keep-all; }
+.tutors button.on { border-color: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 25%, transparent); }
+.lessons { display: flex; flex-direction: column; gap: 8px; }
+.lesson { text-align: left; background: #fff; border: 1.5px solid var(--line); border-radius: 14px; padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.lesson .lv { font-size: 12px; color: var(--coral); font-weight: 700; }
+.lesson b { font-size: 16px; }
+.lesson .g { font-size: 13.5px; color: var(--muted); font-style: italic; }
+.monitor { background: #0b1220; border-radius: 22px; padding: 8px; margin: 0 0 12px; box-shadow: 0 10px 30px rgba(11,18,32,.25); }
+.stage { position: relative; aspect-ratio: 3 / 4; max-height: 62vh; width: 100%; border-radius: 16px; overflow: hidden; background: radial-gradient(circle at 50% 35%, #2a3a63, #0b1220 75%); }
+.stage .tv { width: 100%; height: 100%; object-fit: cover; display: block; }
+.callbar { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; align-items: center; gap: 6px; color: #fff; font-size: 13.5px; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.callbar .live { width: 9px; height: 9px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 0 3px rgba(61,220,132,.3); }
+.callbar .ct { margin-left: auto; font-variant-numeric: tabular-nums; background: rgba(0,0,0,.35); padding: 2px 8px; border-radius: 99px; }
+.selfie { position: absolute; right: 10px; top: 42px; width: 27%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 12px; border: 2px solid rgba(255,255,255,.8); transform: scaleX(-1); background: #000; }
+.cap { position: absolute; left: 10px; right: 10px; bottom: 10px; text-align: center; color: #fff; }
+.cap .en { display: inline-block; background: rgba(0,0,0,.55); padding: 6px 12px; border-radius: 10px; font-size: 18px; font-weight: 700; line-height: 1.35; }
+.cap .ko { margin-top: 4px; font-size: 13.5px; color: #dfe6f5; text-shadow: 0 1px 3px #000; }
+.prog { height: 5px; background: #24324f; border-radius: 99px; margin: 8px 4px 2px; overflow: hidden; }
+.prog i { display: block; height: 100%; width: 0; background: var(--coral); transition: width .4s; }
+/* 영상이 아직 없을 때의 튜터 카드 */
+.avatar { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); width: 58%; aspect-ratio: 1; border-radius: 50%; background: var(--c); display: grid; place-items: center; overflow: hidden; animation: breathe 4s ease-in-out infinite; box-shadow: 0 0 0 8px rgba(255,255,255,.06); }
+.avatar img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+.avatar span { color: #fff; font-size: 84px; font-weight: 800; }
+.avatar .mouth { position: absolute; bottom: 20%; left: 50%; width: 18%; height: 4%; margin-left: -9%; border-radius: 99px; background: rgba(255,255,255,.85); opacity: 0; }
+.avatar.talk { animation: talkbob .45s ease-in-out infinite; }
+.avatar.talk .mouth { opacity: 1; animation: mouth .22s ease-in-out infinite alternate; }
+.avatar.nod { animation: nod .6s ease-in-out 2; }
+.avatar.praise { animation: praise .5s ease-in-out 3; box-shadow: 0 0 0 10px rgba(255,214,90,.55), 0 0 60px rgba(255,214,90,.7); }
+@keyframes breathe { 50% { transform: translate(-50%, -51.5%) scale(1.015); } }
+@keyframes talkbob { 50% { transform: translate(-50%, -51%) scale(1.02) rotate(.6deg); } }
+@keyframes mouth { from { transform: scaleY(.6); } to { transform: scaleY(3.2); } }
+@keyframes nod { 50% { transform: translate(-50%, -46%) rotate(-1deg); } }
+@keyframes praise { 50% { transform: translate(-50%, -53%) scale(1.05); } }
+.task .saying { display: flex; gap: 10px; align-items: flex-start; }
+.task .saying .ic { font-size: 24px; }
+.task .saying p { margin: 4px 0 0; color: var(--muted); font-size: 14.5px; }
+.task .saying + .btn { margin-top: 12px; }
+.say-badge { display: inline-block; font-size: 12.5px; font-weight: 700; color: #fff; background: var(--navy); padding: 3px 10px; border-radius: 99px; margin-bottom: 8px; }
+.target { font-size: 24px; font-weight: 800; line-height: 1.35; color: var(--navy); letter-spacing: -.2px; }
+.target .w.ok { color: var(--ok); }
+.target .w.bad { color: #e5484d; text-decoration: underline wavy rgba(229,72,77,.5); }
+.task .ko { margin: 4px 0 0; color: var(--muted); }
+.task .tip { margin: 8px 0 0; font-size: 14px; background: #fff7f4; border-radius: 10px; padding: 8px 10px; }
+.heard { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; background: #f2f4f7; border-radius: 10px; padding: 8px 10px; }
+.heard span { font-size: 12px; color: var(--muted); }
+.heard em { margin-left: auto; font-style: normal; font-weight: 800; color: #e5484d; font-size: 18px; }
+.heard.ok { background: #e9f7f0; }
+.heard.ok em { color: var(--ok); }
+.task .msg { margin: 8px 0 0; font-weight: 600; }
+.mic { margin-top: 12px; width: 100%; min-height: 64px; border: 0; border-radius: 99px; background: var(--coral); color: #fff; font-size: 17px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; box-shadow: 0 6px 18px rgba(255,122,89,.4); }
+.mic span { font-size: 24px; }
+.mic.on { background: #e5484d; animation: pulse 1.2s infinite; }
+.mic:disabled:not(.on) { opacity: .45; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(229,72,77,.5); } 100% { box-shadow: 0 0 0 18px rgba(229,72,77,0); } }
+.done { text-align: center; }
+.done .big { font-size: 56px; font-weight: 900; color: var(--navy); line-height: 1; }
+.done .big small { font-size: 20px; margin-left: 2px; }
+.sum { list-style: none; padding: 0; margin: 10px 0; }
+.sum li { padding: 7px 0; border-top: 1px solid var(--line); }
+.sum li:first-child { border-top: 0; }
+.avatar img ~ .mouth { display: none; }
+.avatar:has(img).talk { box-shadow: 0 0 0 6px rgba(255,255,255,.12), 0 0 0 14px color-mix(in srgb, var(--c) 45%, transparent); animation: talkbob .45s ease-in-out infinite, ring 0.9s ease-in-out infinite; }
+@keyframes ring { 50% { box-shadow: 0 0 0 6px rgba(255,255,255,.12), 0 0 0 22px color-mix(in srgb, var(--c) 20%, transparent); } }

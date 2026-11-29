@@ -1,0 +1,410 @@
+// 마인드 그로잉 튜터 — 🎥 영어 화상 수업 (v6)
+// 퓨어데이 캐릭터 튜터가 화상 통화처럼 말하고(음성 합성), 내가 따라 말하면 영어 음성 인식으로 알아들은 만큼 채점.
+// 내 목소리·얼굴은 녹음·녹화해서 튜터 발음과 비교. 서버·AI API 없이 돌아가는 대본 수업 (자유 대화는 2단계).
+(() => {
+  "use strict";
+  const M = window.MG, E = window.ENGLISH;
+  if (!M || !E) return;
+  const { routes, S, save, kid, h, on, top, toast, esc, uid, go, fmtDate, IDB, mmss, download, extOf, pickMime } = M;
+  const $view = M.$view;
+  const SRc = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const synth = window.speechSynthesis;
+  const ESET_DEF = { tutor: "mia", ko: true, slow: false, cam: true, rec: "off", compare: true };
+  const eset = () => Object.assign({}, ESET_DEF, S.engSet || {});
+  const setE = (k, v) => { S.engSet = Object.assign(eset(), { [k]: v }); save(); };
+  const tutorOf = id => E.tutors.find(t => t.id === id) || E.tutors[0];
+  const lessonOf = id => E.lessons.find(l => l.id === id) || E.lessons[0];
+  const pickOne = a => a[Math.floor(Math.random() * a.length)];
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  // ---------- 글 비교 (알아들은 말 ↔ 목표 문장) ----------
+  const CONTR = { "i'm": "i am", "it's": "it is", "i'll": "i will", "what's": "what is", "i'd": "i would", "that's": "that is", "you're": "you are", "don't": "do not", "can't": "can not", "cannot": "can not", "name's": "name is", "we'll": "we will", "let's": "let us" };
+  const norm = s => String(s || "").toLowerCase().replace(/[’‘`]/g, "'").replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean)
+    .map(w => CONTR[w] || w).join(" ").trim();
+  const words = s => norm(s).split(" ").filter(Boolean);
+  // 목표 문장 단어마다 맞았는지 (가장 긴 공통 부분열)
+  function scoreWords(target, heard) {
+    const T = words(target), H = words(heard);
+    const dp = Array.from({ length: T.length + 1 }, () => new Array(H.length + 1).fill(0));
+    for (let i = T.length - 1; i >= 0; i--) for (let j = H.length - 1; j >= 0; j--)
+      dp[i][j] = T[i] === H[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const ok = new Array(T.length).fill(false);
+    let i = 0, j = 0;
+    while (i < T.length && j < H.length) {
+      if (T[i] === H[j]) { ok[i] = true; i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++;
+    }
+    const n = ok.filter(Boolean).length;
+    return { T, ok, score: T.length ? Math.round(100 * n / T.length) : 0 };
+  }
+  // 화면에 보여 줄 원래 단어(대문자·문장부호 그대로)와 채점 단어를 맞춤
+  function coloredTarget(target, res) {
+    const raw = target.split(/\s+/);
+    let k = 0;
+    return raw.map(w => {
+      const n = words(w).length || 0;
+      const good = n ? res.ok.slice(k, k + n).every(Boolean) : true;
+      k += n;
+      return `<span class="w ${res ? (good ? "ok" : "bad") : ""}">${esc(w)}</span>`;
+    }).join(" ");
+  }
+  const globRe = p => new RegExp("^" + p.split("*").map(x => norm(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*.*\\s*") + "$");
+  const accepts = (step, heard) => step.accept.some(p => globRe(p).test(norm(heard)));
+
+  // ---------- 목소리 (음성 합성) ----------
+  let voices = [];
+  const loadVoices = () => { voices = synth ? synth.getVoices() : []; };
+  if (synth) { loadVoices(); synth.addEventListener && synth.addEventListener("voiceschanged", loadVoices); }
+  function voiceFor(t) {
+    if (!voices.length) loadVoices();
+    const en = voices.filter(v => /^en[-_]/i.test(v.lang));
+    const prefs = t.accent === "en-GB" && t.gender === "f" ? E.voicePref.gb.concat(E.voicePref.f) : E.voicePref[t.gender];
+    for (const p of prefs) { const v = en.find(x => x.name.startsWith(p) || x.name.includes(p)); if (v) return v; }
+    return en.find(x => x.lang.replace("_", "-") === t.accent) || en[0] || null;
+  }
+  function speak(t, text, slow) {
+    return new Promise(res => {
+      if (!synth) return res();
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      const v = voiceFor(t);
+      if (v) u.voice = v;
+      u.lang = (v && v.lang) || t.accent;
+      u.rate = t.rate * (slow ? 0.72 : 1); u.pitch = t.pitch;
+      let done = false;
+      const fin = () => { if (!done) { done = true; res(); } };
+      u.onend = fin; u.onerror = fin;
+      setTimeout(fin, 2500 + text.length * (slow ? 140 : 95)); // 끝 알림이 안 오는 브라우저 대비
+      synth.speak(u);
+    });
+  }
+
+  // ---------- 듣기 (영어 음성 인식) ----------
+  function listen(onInterim) {
+    return new Promise(res => {
+      if (!SRc) return res({ err: "nosr" });
+      const sr = new SRc();
+      sr.lang = "en-US"; sr.continuous = false; sr.interimResults = true; sr.maxAlternatives = 5;
+      let alts = [], err = "", stopT = null;
+      sr.onresult = e => {
+        const r = e.results[e.results.length - 1];
+        if (r.isFinal) alts = Array.from(r).map(a => a.transcript);
+        else if (onInterim) onInterim(r[0].transcript);
+      };
+      sr.onerror = e => { err = e.error; };
+      sr.onend = () => { clearTimeout(stopT); C.sr = null; res({ alts, err }); };
+      C.sr = sr;
+      try { sr.start(); } catch (x) { res({ err: "start" }); }
+      stopT = setTimeout(() => { try { sr.stop(); } catch (x) { /* 무시 */ } }, 9000);
+    });
+  }
+
+  // ---------- 수업 하나 (화상 통화) ----------
+  let C = null; // 지금 통화
+  function hangup() {
+    if (!C) return;
+    C.alive = false;
+    if (synth) synth.cancel();
+    if (C.sr) { try { C.sr.abort(); } catch (x) { /* 무시 */ } }
+    if (C.attempt && C.attempt.state !== "inactive") { try { C.attempt.stop(); } catch (x) { /* 무시 */ } }
+    if (C.rec && C.rec.state !== "inactive") { try { C.rec.stop(); } catch (x) { /* 무시 */ } }
+    if (C.stream) C.stream.getTracks().forEach(t => t.stop());
+    clearInterval(C.tick);
+  }
+
+  async function openMedia(set) {
+    const wantVideo = set.cam || set.rec === "video", wantAudio = set.compare || set.rec !== "off";
+    if (!(wantVideo || wantAudio) || !navigator.mediaDevices) return;
+    try {
+      C.stream = await navigator.mediaDevices.getUserMedia({ audio: wantAudio, video: wantVideo ? { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } } : false });
+    } catch (e) {
+      try { C.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e2) { toast("카메라·마이크를 쓸 수 없어요 — 허용했는지 확인해 주세요"); }
+    }
+    if (C.stream && set.rec !== "off" && window.MediaRecorder) {
+      const kind = set.rec === "video" && C.stream.getVideoTracks().length ? "video" : "audio";
+      const src = kind === "video" ? C.stream : new MediaStream(C.stream.getAudioTracks());
+      const mime = pickMime(kind);
+      try {
+        C.rec = new MediaRecorder(src, mime ? { mimeType: mime } : undefined);
+        C.recChunks = []; C.recKind = kind; C.recMime = C.rec.mimeType || mime;
+        C.rec.ondataavailable = e => { if (e.data && e.data.size) C.recChunks.push(e.data); };
+        C.rec.start(1000);
+      } catch (e) { C.rec = null; }
+    }
+  }
+  // 따라 말할 때마다 내 목소리만 짧게 녹음 (튜터 발음과 비교)
+  function startAttemptRec() {
+    if (!C.stream || !window.MediaRecorder || !eset().compare) return null;
+    const a = C.stream.getAudioTracks(); if (!a.length) return null;
+    try {
+      const mime = pickMime("audio"), r = new MediaRecorder(new MediaStream(a), mime ? { mimeType: mime } : undefined), ch = [];
+      r.ondataavailable = e => { if (e.data && e.data.size) ch.push(e.data); };
+      r.start();
+      C.attempt = r;
+      return () => new Promise(res => { r.onstop = () => res(new Blob(ch, { type: r.mimeType || mime || "audio/webm" })); try { r.stop(); } catch (x) { res(null); } });
+    } catch (e) { return null; }
+  }
+
+  // 튜터 화면: 영상 파일이 있으면 상태별 영상, 없으면 이름 카드 + 움직임
+  function stageHTML(t) {
+    const f = t.files || {};
+    return f.idle
+      ? `<video class="tv" id="tv" src="${esc(f.idle)}" poster="${esc(f.face || "")}" autoplay muted loop playsinline></video>`
+      : `<div class="avatar" id="av" style="--c:${t.color}">${f.face ? `<img src="${esc(f.face)}" alt="">` : `<span>${esc(t.en.slice(0, 1))}</span>`}<i class="mouth"></i></div>`;
+  }
+  function act(state) {
+    if (!C || !C.alive) return;
+    const t = C.t, f = t.files || {};
+    C.state = state;
+    const tv = document.getElementById("tv");
+    if (tv) {
+      const src = f[state] || f.idle;
+      if (src && !tv.src.endsWith(src)) { tv.src = src; tv.play().catch(() => {}); }
+      if (state === "nod" || state === "praise") { clearTimeout(C.actT); C.actT = setTimeout(() => act(C.speaking ? "talk" : "idle"), 2600); }
+    }
+    const av = document.getElementById("av");
+    if (av) {
+      av.className = "avatar " + state;
+      if (state === "nod" || state === "praise") { clearTimeout(C.actT); C.actT = setTimeout(() => act(C.speaking ? "talk" : "idle"), 1800); }
+    }
+  }
+  async function say(text, ko, slow) {
+    const c = C;
+    if (!c || !c.alive) return;
+    cap(text, ko);
+    c.speaking = true; act("talk");
+    await speak(c.t, text, slow);
+    c.speaking = false;
+    if (C === c && c.alive && c.state === "talk") act("idle");
+  }
+  function cap(en, ko) {
+    const c = document.getElementById("cap"); if (!c) return;
+    c.innerHTML = `<div class="en">${esc(en)}</div>${eset().ko && ko ? `<div class="ko">${esc(ko)}</div>` : ""}`;
+  }
+
+  routes.english = () => {
+    const k = kid(), set = eset();
+    top("영어 화상 수업", true);
+    const best = id => {
+      const rs = S.records.filter(r => r.kid === k.id && r.src === "english" && r.eng && r.eng.lesson === id);
+      return rs.length ? Math.max(...rs.map(r => r.eng.avg || 0)) : null;
+    };
+    h(`
+      <p class="lead">퓨어데이 친구들이 영어 선생님이 돼서 화상으로 수업해요. 듣고 → 따라 말하면 → 알아들은 만큼 바로 채점해요.</p>
+      <h3 class="sec">1. 오늘의 튜터</h3>
+      <div class="tutors">${E.tutors.map(t => `
+        <button data-t="${t.id}" class="${set.tutor === t.id ? "on" : ""}" style="--c:${t.color}">
+          <span class="face">${t.files && t.files.face ? `<img src="${esc(t.files.face)}" alt="">` : esc(t.name.slice(0, 1))}</span>
+          <b>${esc(t.name)}</b><span>${esc(t.tag)}</span></button>`).join("")}</div>
+      <div class="row" style="margin:-4px 0 14px"><button class="btn ghost small" id="hi">🔊 튜터 목소리 들어 보기</button></div>
+      <h3 class="sec">2. 수업 고르기</h3>
+      <div class="lessons">${E.lessons.map(l => { const b = best(l.id); return `
+        <button class="lesson" data-l="${l.id}"><span class="lv">${esc(l.level)}</span><b>${esc(l.title)}</b><span class="g">${esc(l.goal)}</span>${b != null ? `<span class="tag ${b >= 80 ? "ok" : "c"}">최고 ${b}점</span>` : ""}</button>`; }).join("")}</div>
+      <details class="card more" style="margin-top:14px"><summary>⚙️ 수업 설정 (다음에도 그대로)</summary>
+        <div style="margin-top:12px">
+          <label class="check"><input type="checkbox" id="e-ko" ${set.ko ? "checked" : ""}> 한국어 자막 보기</label>
+          <label class="check"><input type="checkbox" id="e-slow" ${set.slow ? "checked" : ""}> 튜터가 천천히 말하기</label>
+          <label class="check"><input type="checkbox" id="e-cam" ${set.cam ? "checked" : ""}> 내 얼굴 화면 (카메라)</label>
+          <label class="check"><input type="checkbox" id="e-cmp" ${set.compare ? "checked" : ""}> 따라 말할 때 내 목소리 녹음 → 튜터 발음과 비교</label>
+          <p class="note" style="margin:4px 0 6px">수업 전체 기록</p>
+          <div class="topics" data-g="rec">${[["off", "기록 안 함"], ["audio", "🎙 수업 녹음"], ["video", "🎥 수업 영상 녹화"]].map(([v, l]) => `<button data-v="${v}" class="${set.rec === v ? "on" : ""}">${l}</button>`).join("")}</div>
+          <p class="note" style="margin:0">${SRc ? "발음 채점은 브라우저의 영어 음성 인식(구글·애플)으로 '알아들은 만큼'을 재요 — 말소리가 그 회사 서버로 가요. 녹음·영상은 이 기기에만 저장돼요." : "⚠️ 이 브라우저는 음성 인식이 없어 채점이 안 돼요. 안드로이드·PC는 Chrome, 아이폰은 Safari로 열어 주세요. 녹음해서 직접 비교는 돼요."}</p>
+        </div></details>
+      <p class="note">지금은 정해진 대본으로 하는 수업이에요. 튜터와 아무 말이나 주고받는 자유 대화는 다음 단계(AI 연결)에서 붙여요.</p>`);
+    on(".tutors button", "click", e => { setE("tutor", e.currentTarget.dataset.t); $view.querySelectorAll(".tutors button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); });
+    on("#hi", "click", () => { const t = tutorOf(eset().tutor); speak(t, t.hello, eset().slow); });
+    on(".lesson", "click", e => go("call/" + e.currentTarget.dataset.l));
+    on("#e-ko", "change", e => setE("ko", e.target.checked));
+    on("#e-slow", "change", e => setE("slow", e.target.checked));
+    on("#e-cam", "change", e => setE("cam", e.target.checked));
+    on("#e-cmp", "change", e => setE("compare", e.target.checked));
+    on("[data-g=rec] button", "click", e => { const b = e.currentTarget; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); setE("rec", b.dataset.v); });
+  };
+
+  routes.call = async (lid) => {
+    const k = kid(), set = eset(), t = tutorOf(set.tutor), L = lessonOf(lid);
+    top(`${t.name} 선생님 · 영어`, true);
+    hangup();
+    C = { alive: true, t, L, k, i: -1, items: [], started: Date.now(), secs: 0, speaking: false, state: "idle" };
+    const me = C;
+    M.onLeave(() => { if (C === me) { hangup(); C = null; } });
+    h(`
+      <div class="monitor">
+        <div class="stage">${stageHTML(t)}
+          <div class="callbar"><span class="live"></span><b>${esc(t.en)}</b> · ${esc(t.name)}<span class="ct" id="ct">00:00</span></div>
+          <video class="selfie" id="me" autoplay muted playsinline hidden></video>
+          <div class="cap" id="cap"></div>
+        </div>
+        <div class="prog"><i id="pg"></i></div>
+      </div>
+      <div class="card task" id="task"><p class="note" style="margin:0">연결하는 중…</p></div>
+      <div class="row"><button class="btn ghost small" id="again">🔊 다시 듣기</button><button class="btn ghost small" id="slow">🐢 천천히</button><button class="btn ghost small" id="bye">📴 끝내기</button></div>`);
+    on("#again", "click", () => C && C.lastSay && say(C.lastSay[0], C.lastSay[1], eset().slow));
+    on("#slow", "click", () => C && C.lastSay && say(C.lastSay[0], C.lastSay[1], true));
+    on("#bye", "click", () => { if (confirm("수업을 끝낼까요? 지금까지 한 것만 저장해요.")) finish(true); });
+    await openMedia(set);
+    if (!C || C !== me || !C.alive) return hangup();
+    if (C.stream && C.stream.getVideoTracks().length) { const v = document.getElementById("me"); v.srcObject = C.stream; v.hidden = false; }
+    C.tick = setInterval(() => { if (!C) return; C.secs = Math.round((Date.now() - C.started) / 1000); const ct = document.getElementById("ct"); if (ct) ct.textContent = mmss(C.secs); }, 1000);
+    await sleep(400);
+    await sayTask(t.hello, "", "👋");
+    next();
+  };
+  const task = html => { const el = document.getElementById("task"); if (el) el.innerHTML = html; return el; };
+  async function sayTask(en, ko, ic) {
+    if (!C || !C.alive) return;
+    C.lastSay = [en, ko];
+    task(`<div class="saying"><span class="ic">${ic || "💬"}</span><div><b>${esc(en)}</b>${eset().ko && ko ? `<p>${esc(ko)}</p>` : ""}</div></div>`);
+    await say(en, ko, eset().slow);
+  }
+  function next() {
+    if (!C || !C.alive) return;
+    C.i++;
+    const pg = document.getElementById("pg"); if (pg) pg.style.width = `${Math.round(100 * C.i / C.L.steps.length)}%`;
+    if (C.i >= C.L.steps.length) return finish(false);
+    const s = C.L.steps[C.i];
+    if (s.say) return stepSay(s);
+    if (s.repeat) return stepSpeak(s, "repeat");
+    if (s.answer) return stepSpeak(s, "answer");
+    next();
+  }
+  async function stepSay(s) {
+    await sayTask(s.say, s.ko);
+    if (s.act) act(s.act);
+    if (!C || !C.alive) return;
+    task(`<div class="saying"><span class="ic">💬</span><div><b>${esc(s.say)}</b>${eset().ko && s.ko ? `<p>${esc(s.ko)}</p>` : ""}</div></div><button class="btn coral block" id="nx">다음 ▶</button>`);
+    on("#nx", "click", next);
+  }
+  async function stepSpeak(s, kind) {
+    const target = kind === "repeat" ? s.repeat : s.answer;
+    C.lastSay = [target, s.ko];
+    const item = { kind, text: target, ko: s.ko, score: null, heard: "", tries: 0, pass: false };
+    C.items.push(item);
+    const draw = (res, heard, myBlob, msg) => {
+      const el = task(`
+        <div class="say-badge">${kind === "repeat" ? "🔁 따라 말하기" : "🙋 내 말로 대답하기"}</div>
+        <div class="target">${kind === "repeat" ? coloredTarget(target, res) : esc(target)}</div>
+        ${eset().ko ? `<p class="ko">${esc(s.ko)}</p>` : ""}
+        ${kind === "repeat" && s.tip ? `<p class="tip">💡 ${esc(s.tip)}</p>` : ""}
+        ${kind === "answer" ? `<p class="tip">💡 ${esc(s.hint)} · 예: <b>${esc(s.model)}</b></p>` : ""}
+        ${heard != null ? `<div class="heard ${item.pass ? "ok" : ""}"><span>알아들은 말</span><b>${heard ? esc(heard) : "(못 알아들었어요)"}</b>${res ? `<em>${res.score}점</em>` : ""}</div>` : ""}
+        ${msg ? `<p class="msg">${msg}</p>` : ""}
+        <button class="mic" id="mic" ${SRc ? "" : "disabled"}><span>🎤</span>${item.tries ? "다시 말하기" : "눌러서 말하기"}</button>
+        <div class="row" style="margin-top:10px">
+          ${myBlob ? `<button class="btn ghost small" id="mine">▶ 내 발음</button>` : ""}
+          <button class="btn ghost small" id="model">🔊 튜터 발음</button>
+          <button class="btn ${item.pass ? "coral" : "ghost"} small" id="nx">${item.pass ? "다음 ▶" : "건너뛰기"}</button>
+        </div>
+        ${SRc ? "" : `<p class="note">이 브라우저는 채점이 안 돼요. 🔊 듣고 소리 내어 따라 한 다음 '건너뛰기'로 넘어가세요.</p>`}`);
+      if (!el) return;
+      on("#model", "click", () => say(kind === "repeat" ? target : s.model, s.ko, true));
+      on("#nx", "click", () => { if (C) { act("idle"); next(); } });
+      if (myBlob) on("#mine", "click", () => { const a = new Audio(URL.createObjectURL(myBlob)); a.play().catch(() => toast("재생이 안 돼요")); });
+      on("#mic", "click", async e => {
+        const b = e.currentTarget; b.disabled = true; b.classList.add("on"); b.innerHTML = "<span>👂</span>듣고 있어요… 말해 보세요";
+        if (synth) synth.cancel();
+        act("nod");
+        const stopMine = startAttemptRec();
+        const r = await listen(txt => { const hv = document.querySelector(".mic"); if (hv) hv.innerHTML = `<span>👂</span>${esc(txt)}`; });
+        const blob = stopMine ? await stopMine() : null;
+        if (!C || !C.alive) return;
+        item.tries++;
+        if (r.err && !(r.alts || []).length) {
+          const m = { "not-allowed": "마이크 권한이 필요해요", "no-speech": "소리가 안 들렸어요. 조금 크게 말해 보세요", "network": "인터넷이 필요해요", "audio-capture": "마이크를 찾을 수 없어요" }[r.err] || "다시 해 볼까요?";
+          return draw(null, "", blob, m);
+        }
+        let heard = (r.alts || [])[0] || "", res = null;
+        if (kind === "repeat") {
+          // 여러 후보 중 목표 문장에 가장 가까운 것
+          let best = null;
+          (r.alts || []).forEach(a => { const x = scoreWords(target, a); if (!best || x.score > best.score) { best = x; heard = a; } });
+          res = best || scoreWords(target, heard);
+          item.score = Math.max(item.score || 0, res.score); item.heard = heard; item.pass = res.score >= 80;
+        } else {
+          const okAlt = (r.alts || []).find(a => accepts(s, a));
+          if (okAlt) heard = okAlt;
+          item.heard = heard; item.pass = !!okAlt; item.score = item.pass ? 100 : Math.max(item.score || 0, 0);
+        }
+        const praise = pickOne(E.praise), retry = pickOne(E.retry);
+        if (item.pass) { draw(res, heard, blob, `🎉 ${esc(praise)}`); act("praise"); await say(praise, "", false); }
+        else if (kind === "repeat") { draw(res, heard, blob, `빨간 단어를 들어 보고 다시! — ${esc(retry)}`); await say(retry, "", false); }
+        else { draw(null, heard, blob, `이렇게 말해 볼까요? <b>${esc(s.model)}</b>`); await say(`You can say, ${s.model}`, "", eset().slow); }
+      });
+    };
+    draw(null, null, null, "");
+    await say(kind === "repeat" ? `Repeat after me. ${target}` : target, s.ko, eset().slow);
+  }
+
+  async function finish(early) {
+    if (!C || !C.alive) return;
+    const c = C;
+    c.alive = false; clearInterval(c.tick);
+    if (synth) synth.cancel();
+    let blob = null;
+    if (c.rec && c.rec.state !== "inactive") blob = await new Promise(res => { c.rec.onstop = () => res(new Blob(c.recChunks, { type: c.recMime || "audio/webm" })); try { c.rec.stop(); } catch (x) { res(null); } });
+    if (c.stream) c.stream.getTracks().forEach(t => t.stop());
+    const scored = c.items.filter(x => x.score != null);
+    const avg = scored.length ? Math.round(scored.reduce((a, x) => a + x.score, 0) / scored.length) : 0;
+    const k = c.k;
+    const r = {
+      id: uid(), kid: k.id, at: c.started, src: "english",
+      problem: `🇺🇸 영어 화상 수업 · ${c.L.title} (${c.t.name} 선생님)`,
+      stuck: c.items.filter(x => x.score != null && !x.pass).map(x => x.text).join(" / "),
+      changed: "", explained: false, praise: "", memo: early ? "중간에 끝냄" : "",
+      eng: { tutor: c.t.id, tutorName: c.t.name, lesson: c.L.id, title: c.L.title, secs: Math.round((Date.now() - c.started) / 1000), avg, items: c.items.map(({ kind, text, ko, score, heard, tries, pass }) => ({ kind, text, ko, score, heard, tries, pass })), media: blob && blob.size ? { kind: c.recKind, mime: c.recMime, size: blob.size } : null },
+      ver: "v6"
+    };
+    if (c.items.length) {
+      if (r.eng.media) { try { await IDB.put(r.id, blob); } catch (e) { r.eng.media.lost = true; } }
+      S.records.unshift(r); save();
+    }
+    C = null;
+    const el = task(`
+      <div class="done">${c.items.some(x => x.score != null) ? `<div class="big">${avg}<small>점</small></div>` : `<p class="note">아직 채점한 문장이 없어요.</p>`}
+        <p><b>${esc(c.t.en)}</b>: ${esc(avg >= 80 ? "Amazing work today! See you next time." : avg >= 50 ? "Good job! Let's practice again soon." : "Thank you for trying! Every try makes you better.")}</p></div>
+      <ul class="sum">${c.items.map(x => `<li><span class="tag ${x.pass ? "ok" : "c"}">${x.score == null ? "–" : x.score + "점"}</span> ${esc(x.text)}</li>`).join("") || "<li>아직 말한 문장이 없어요</li>"}</ul>
+      ${blob && blob.size ? `<button class="btn ghost small block" id="dl">💾 수업 ${c.recKind === "video" ? "영상" : "녹음"} 파일로 저장 (${(blob.size / 1048576).toFixed(1)}MB)</button>` : ""}
+      <div class="row" style="margin-top:10px"><button class="btn coral" id="re">🔁 같은 수업 다시</button><button class="btn ghost" id="list">다른 수업</button></div>
+      ${c.items.length ? `<button class="btn ghost small block" id="rec" style="margin-top:10px">📒 기록에서 보기</button>` : ""}`);
+    if (!el) return;
+    const v = document.getElementById("me"); if (v) v.hidden = true;
+    cap(avg >= 80 ? "Amazing work today!" : "Good job! See you next time.", "오늘 수업 끝! 수고했어요.");
+    act("praise");
+    speak(c.t, avg >= 80 ? "Amazing work today! See you next time." : "Good job today! See you next time.", false);
+    on("#dl", "click", () => download(blob, `영어수업_${c.L.id}_${new Date(c.started).toISOString().slice(0, 10)}.${extOf(c.recMime || blob.type)}`));
+    on("#re", "click", () => routes.call(c.L.id));
+    on("#list", "click", () => go("english"));
+    on("#rec", "click", () => go("rec/" + r.id));
+  }
+
+  // 기록 보기 (app.js 의 기록 화면에서 부름)
+  window.MGE = {
+    recView(r, row) {
+      const x = r.eng;
+      h(`
+        <div class="card">
+          <div class="tags" style="margin-bottom:10px"><span class="tag">${fmtDate(r.at)}</span><span class="tag">${mmss(x.secs || 0)} 동안</span><span class="tag ${x.avg >= 80 ? "ok" : "c"}">평균 ${x.avg}점</span></div>
+          ${row("수업", x.title)}${row("튜터", x.tutorName + " 선생님")}${row("메모", r.memo)}
+        </div>
+        <div class="card"><h3>문장별 점수</h3><ul class="sum">${x.items.map(i => `<li><span class="tag ${i.pass ? "ok" : "c"}">${i.score == null ? "–" : i.score + "점"}</span> <b>${esc(i.text)}</b>${i.heard ? `<br><span class="note">알아들은 말: ${esc(i.heard)} · ${i.tries}번 말함</span>` : ""}</li>`).join("")}</ul></div>
+        ${x.media ? `<div class="card"><h3>${x.media.kind === "video" ? "🎥 수업 영상" : "🎙 수업 녹음"}</h3><div id="player"><p class="note">불러오는 중…</p></div></div>` : ""}
+        <div class="row"><button class="btn coral" id="again">🔁 이 수업 다시</button><button class="btn ghost" id="del">지우기</button></div>`);
+      if (x.media) IDB.get(r.id).then(blob => {
+        const $p = document.getElementById("player"); if (!$p) return;
+        if (!blob) { $p.innerHTML = `<p class="note">이 기기에는 파일이 없어요.</p>`; return; }
+        const el = document.createElement(x.media.kind === "video" ? "video" : "audio");
+        el.controls = true; el.src = URL.createObjectURL(blob); el.className = "media"; if (x.media.kind === "video") el.playsInline = true;
+        $p.innerHTML = ""; $p.appendChild(el);
+        const b = document.createElement("button"); b.className = "btn ghost small block"; b.style.marginTop = "8px";
+        b.textContent = `💾 파일로 저장 (${(blob.size / 1048576).toFixed(1)}MB)`;
+        b.onclick = () => download(blob, `영어수업_${x.lesson}_${new Date(r.at).toISOString().slice(0, 10)}.${extOf(x.media.mime || blob.type)}`);
+        $p.appendChild(b);
+      }).catch(() => {});
+      on("#again", "click", () => go("call/" + x.lesson));
+      on("#del", "click", () => {
+        if (!confirm("이 수업 기록을 지울까요?")) return;
+        const i = S.records.findIndex(y => y.id === r.id); if (i >= 0) S.records.splice(i, 1);
+        save(); IDB.del(r.id).catch(() => {}); toast("지웠어요"); go("records");
+      });
+    }
+  };
+})();
