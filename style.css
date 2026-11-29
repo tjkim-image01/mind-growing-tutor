@@ -269,3 +269,6 @@ video.media { background: #000; }
 .stage.vid .tvs .tv { object-position: 50% 35%; }
 .stage.vid::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 90px; z-index: 1; pointer-events: none; background: linear-gradient(rgba(0,0,0,.45), transparent); }
 .stage .callbar, .stage .selfie, .stage .cap { z-index: 2; }
+.task .connect { min-height: 60px; font-size: 18px; }
+.mic small { font-weight: 500; opacity: .85; font-size: 13px; }
+.target .w.near { color: #c98a00; }

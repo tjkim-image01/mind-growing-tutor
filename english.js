@@ -18,33 +18,59 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // ---------- 글 비교 (알아들은 말 ↔ 목표 문장) ----------
-  const CONTR = { "i'm": "i am", "it's": "it is", "i'll": "i will", "what's": "what is", "i'd": "i would", "that's": "that is", "you're": "you are", "don't": "do not", "can't": "can not", "cannot": "can not", "name's": "name is", "we'll": "we will", "let's": "let us" };
+  const CONTR = { "i'm": "i am", "im": "i am", "it's": "it is", "its": "it is", "i'll": "i will", "what's": "what is", "whats": "what is", "i'd": "i would", "that's": "that is", "thats": "that is", "you're": "you are", "youre": "you are", "don't": "do not", "dont": "do not", "can't": "can not", "cant": "can not", "cannot": "can not", "name's": "name is", "we'll": "we will", "let's": "let us", "lets": "let us", "here's": "here is" };
+  // 음성 인식이 자주 바꿔 적는 같은 소리 말
+  const SAME = { eye: "i", aye: "i", two: "to", too: "to", "2": "to", four: "for", "4": "for", fore: "for", u: "you", ya: "you", r: "are", ur: "your", yeah: "yes", yep: "yes", ok: "okay", hey: "hi", tank: "thank", sank: "thank", tanks: "thanks", wanna: "want", gonna: "going", latte: "latte", lotte: "latte", lottie: "latte", heres: "here", these: "this", dis: "this", da: "the" };
   const norm = s => String(s || "").toLowerCase().replace(/[’‘`]/g, "'").replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean)
     .map(w => CONTR[w] || w).join(" ").trim();
   const words = s => norm(s).split(" ").filter(Boolean);
-  // 목표 문장 단어마다 맞았는지 (가장 긴 공통 부분열)
+  const canon = w => SAME[w.replace(/'/g, "")] || w.replace(/'/g, "");
+  function lev(a, b) {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  }
+  // 1 = 맞음, 0.7 = 거의 (소리가 비슷), 0 = 다름
+  function wmatch(a, b) {
+    a = canon(a); b = canon(b);
+    if (a === b) return 1;
+    if (a.length >= 3 && b.length >= 3 && 1 - lev(a, b) / Math.max(a.length, b.length) >= 0.6) return 0.7;
+    if ((a.endsWith("s") && a.slice(0, -1) === b) || (b.endsWith("s") && b.slice(0, -1) === a)) return 0.7;
+    return 0;
+  }
+  // 목표 문장 단어마다 점수 (무게 있는 가장 긴 공통 부분열)
   function scoreWords(target, heard) {
-    const T = words(target), H = words(heard);
+    const T = words(target), H0 = words(heard), H = [];
+    // 붙여 쓰는 말을 띄어 알아들으면 합침 (water color → watercolor)
+    for (let j = 0; j < H0.length; j++) { if (j + 1 < H0.length && T.includes(H0[j] + H0[j + 1]) && !T.includes(H0[j])) { H.push(H0[j] + H0[j + 1]); j++; } else H.push(H0[j]); }
     const dp = Array.from({ length: T.length + 1 }, () => new Array(H.length + 1).fill(0));
-    for (let i = T.length - 1; i >= 0; i--) for (let j = H.length - 1; j >= 0; j--)
-      dp[i][j] = T[i] === H[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    const ok = new Array(T.length).fill(false);
+    for (let i = T.length - 1; i >= 0; i--) for (let j = H.length - 1; j >= 0; j--) {
+      const m = wmatch(T[i], H[j]);
+      dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1], m ? dp[i + 1][j + 1] + m : 0);
+    }
+    const ok = new Array(T.length).fill(0);
     let i = 0, j = 0;
     while (i < T.length && j < H.length) {
-      if (T[i] === H[j]) { ok[i] = true; i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++;
+      const m = wmatch(T[i], H[j]);
+      if (m && Math.abs(dp[i][j] - (dp[i + 1][j + 1] + m)) < 1e-9) { ok[i] = m; i++; j++; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++;
     }
-    const n = ok.filter(Boolean).length;
-    return { T, ok, score: T.length ? Math.round(100 * n / T.length) : 0 };
+    const sum = ok.reduce((a, x) => a + x, 0);
+    return { T, ok, score: T.length ? Math.round(100 * sum / T.length) : 0 };
   }
-  // 화면에 보여 줄 원래 단어(대문자·문장부호 그대로)와 채점 단어를 맞춤
+  const PASS = 75;
+  // 화면에 보여 줄 원래 단어(대문자·문장부호 그대로)와 채점 단어를 맞춤 — 아직 채점 전이면 색 없이
   function coloredTarget(target, res) {
+    if (!res) return target.split(/\s+/).map(w => `<span class="w">${esc(w)}</span>`).join(" ");
     const raw = target.split(/\s+/);
     let k = 0;
     return raw.map(w => {
       const n = words(w).length || 0;
-      const good = n ? res.ok.slice(k, k + n).every(Boolean) : true;
+      const v = n ? Math.min(...res.ok.slice(k, k + n)) : 1;
       k += n;
-      return `<span class="w ${res ? (good ? "ok" : "bad") : ""}">${esc(w)}</span>`;
+      return `<span class="w ${v === 1 ? "ok" : v > 0 ? "near" : "bad"}">${esc(w)}</span>`;
     }).join(" ");
   }
   const globRe = p => new RegExp("^" + p.split("*").map(x => norm(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*.*\\s*") + "$");
@@ -61,7 +87,16 @@
     for (const p of prefs) { const v = en.find(x => x.name.startsWith(p) || x.name.includes(p)); if (v) return v; }
     return en.find(x => x.lang.replace("_", "-") === t.accent) || en[0] || null;
   }
-  function speak(t, text, slow) {
+  // 튜터 대사 = media/voice/<튜터>/<해시>.mp3 (tools/tutor_voice.py 로 만듦). 폰은 첫 터치 전엔 소리를 막아서
+  // '연결하기' 터치 때 이 오디오 하나를 열어 두고(unlock) 계속 같은 것으로 재생한다.
+  const vkey = s => { let x = 2166136261; for (const c of String(s)) { x ^= c.charCodeAt(0); x = Math.imul(x, 16777619); } return (x >>> 0).toString(16).padStart(8, "0"); };
+  const VO = new Audio(); VO.preload = "auto"; VO.setAttribute("playsinline", "");
+  const voiceUrl = (t, text) => `media/voice/${t.id}/${vkey(text)}.mp3`;
+  function unlockAudio(t) {
+    try { VO.muted = true; VO.src = voiceUrl(t, t.hello); const p = VO.play(); if (p) p.then(() => { VO.pause(); VO.muted = false; }).catch(() => { VO.muted = false; }); } catch (e) { VO.muted = false; }
+    if (synth) { try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); } catch (e) { /* 무시 */ } }
+  }
+  function synthSpeak(t, text, slow) {
     return new Promise(res => {
       if (!synth) return res();
       synth.cancel();
@@ -73,28 +108,54 @@
       let done = false;
       const fin = () => { if (!done) { done = true; res(); } };
       u.onend = fin; u.onerror = fin;
-      setTimeout(fin, 2500 + text.length * (slow ? 140 : 95)); // 끝 알림이 안 오는 브라우저 대비
+      setTimeout(fin, 2500 + text.length * (slow ? 140 : 95));
       synth.speak(u);
+    });
+  }
+  function stopVoice() { try { VO.pause(); } catch (e) { /* 무시 */ } if (synth) synth.cancel(); }
+  function speak(t, text, slow) {
+    return new Promise(res => {
+      let done = false, to = null;
+      const fin = () => { if (!done) { done = true; clearTimeout(to); VO.onended = VO.onerror = null; res(); } };
+      const fallback = () => { VO.onended = VO.onerror = null; synthSpeak(t, text, slow).then(fin); };
+      stopVoice();
+      to = setTimeout(fin, 4000 + text.length * (slow ? 160 : 110));
+      VO.muted = false;
+      VO.src = voiceUrl(t, text);
+      VO.defaultPlaybackRate = VO.playbackRate = slow ? 0.75 : 1;
+      try { VO.preservesPitch = true; } catch (e) { /* 무시 */ }
+      VO.onended = fin;
+      VO.onerror = fallback;
+      const p = VO.play();
+      if (p) p.catch(err => {
+        if (err && err.name === "NotAllowedError") { toast("화면을 한 번 눌러 소리를 켜 주세요"); document.addEventListener("pointerdown", () => { VO.play().catch(fallback); }, { once: true }); }
+        else fallback();
+      });
     });
   }
 
   // ---------- 듣기 (영어 음성 인식) ----------
-  function listen(onInterim) {
+  function listen(onInterim, good) {
     return new Promise(res => {
       if (!SRc) return res({ err: "nosr" });
       const sr = new SRc();
       sr.lang = "en-US"; sr.continuous = false; sr.interimResults = true; sr.maxAlternatives = 5;
-      let alts = [], err = "", stopT = null;
+      let alts = [], err = "", last = "", stopT = null;
+      const stop = () => { try { sr.stop(); } catch (x) { /* 무시 */ } };
       sr.onresult = e => {
         const r = e.results[e.results.length - 1];
-        if (r.isFinal) alts = Array.from(r).map(a => a.transcript);
-        else if (onInterim) onInterim(r[0].transcript);
+        if (r.isFinal) { alts = Array.from(r).map(a => a.transcript); stop(); }
+        else {
+          last = Array.from(e.results).map(x => x[0].transcript).join(" ").trim();
+          if (onInterim) onInterim(last);
+          if (good && good(last)) stop(); // 이미 맞게 말했으면 기다리지 않음
+        }
       };
       sr.onerror = e => { err = e.error; };
-      sr.onend = () => { clearTimeout(stopT); C.sr = null; res({ alts, err }); };
-      C.sr = sr;
+      sr.onend = () => { clearTimeout(stopT); if (C) C.sr = null; if (!alts.length && last) alts = [last]; res({ alts, err: alts.length ? "" : err }); };
+      if (C) C.sr = sr;
       try { sr.start(); } catch (x) { res({ err: "start" }); }
-      stopT = setTimeout(() => { try { sr.stop(); } catch (x) { /* 무시 */ } }, 9000);
+      stopT = setTimeout(stop, 7000);
     });
   }
 
@@ -103,7 +164,7 @@
   function hangup() {
     if (!C) return;
     C.alive = false;
-    if (synth) synth.cancel();
+    stopVoice();
     if (C.sr) { try { C.sr.abort(); } catch (x) { /* 무시 */ } }
     if (C.attempt && C.attempt.state !== "inactive") { try { C.attempt.stop(); } catch (x) { /* 무시 */ } }
     if (C.rec && C.rec.state !== "inactive") { try { C.rec.stop(); } catch (x) { /* 무시 */ } }
@@ -112,13 +173,12 @@
   }
 
   async function openMedia(set) {
-    const wantVideo = set.cam || set.rec === "video", wantAudio = set.compare || set.rec !== "off";
+    const wantVideo = set.cam || set.rec === "video", wantAudio = set.rec !== "off";
     if (!(wantVideo || wantAudio) || !navigator.mediaDevices) return;
     try {
       C.stream = await navigator.mediaDevices.getUserMedia({ audio: wantAudio, video: wantVideo ? { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } } : false });
     } catch (e) {
-      try { C.stream = await navigator.mediaDevices.getUserMedia({ audio: wantAudio, video: wantVideo }); } catch (e1) { C.stream = null; }
-      if (!C.stream) try { C.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e2) { toast("카메라·마이크를 쓸 수 없어요 — 허용했는지 확인해 주세요"); }
+      try { C.stream = await navigator.mediaDevices.getUserMedia({ audio: wantAudio, video: wantVideo }); } catch (e1) { C.stream = null; toast("카메라를 쓸 수 없어요 — 허용했는지 확인해 주세요"); }
     }
     if (C.stream && set.rec !== "off" && window.MediaRecorder) {
       const kind = set.rec === "video" && C.stream.getVideoTracks().length ? "video" : "audio";
@@ -132,17 +192,18 @@
       } catch (e) { C.rec = null; }
     }
   }
-  // 따라 말할 때마다 내 목소리만 짧게 녹음 (튜터 발음과 비교)
-  function startAttemptRec() {
-    if (!C.stream || !window.MediaRecorder || !eset().compare) return null;
-    const a = C.stream.getAudioTracks(); if (!a.length) return null;
-    try {
-      const mime = pickMime("audio"), r = new MediaRecorder(new MediaStream(a), mime ? { mimeType: mime } : undefined), ch = [];
-      r.ondataavailable = e => { if (e.data && e.data.size) ch.push(e.data); };
-      r.start();
-      C.attempt = r;
-      return () => new Promise(res => { r.onstop = () => res(new Blob(ch, { type: r.mimeType || mime || "audio/webm" })); try { r.stop(); } catch (x) { res(null); } });
-    } catch (e) { return null; }
+  // 내 발음 녹음 (채점과 따로 — 같이 하면 마이크를 두 곳이 잡아 폰에서 인식이 안 됨). 4.5초 또는 다시 누르면 멈춤
+  async function recordMine(onStart) {
+    if (!navigator.mediaDevices || !window.MediaRecorder) { toast("이 브라우저는 녹음을 못 해요"); return null; }
+    let st;
+    try { st = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { toast("마이크 권한이 필요해요"); return null; }
+    const mime = pickMime("audio"), r = new MediaRecorder(st, mime ? { mimeType: mime } : undefined), ch = [];
+    r.ondataavailable = e => { if (e.data && e.data.size) ch.push(e.data); };
+    return new Promise(res => {
+      r.onstop = () => { st.getTracks().forEach(x => x.stop()); if (C) C.attempt = null; res(new Blob(ch, { type: r.mimeType || mime || "audio/webm" })); };
+      r.start(); if (C) C.attempt = r; if (onStart) onStart(() => { if (r.state !== "inactive") r.stop(); });
+      setTimeout(() => { if (r.state !== "inactive") r.stop(); }, 4500);
+    });
   }
 
   // 튜터 화면: 영상 파일이 있으면 상태별 영상, 없으면 이름 카드 + 움직임
@@ -213,11 +274,18 @@
           <label class="check"><input type="checkbox" id="e-ko" ${set.ko ? "checked" : ""}> 한국어 자막 보기</label>
           <label class="check"><input type="checkbox" id="e-slow" ${set.slow ? "checked" : ""}> 튜터가 천천히 말하기</label>
           <label class="check"><input type="checkbox" id="e-cam" ${set.cam ? "checked" : ""}> 내 얼굴 화면 (카메라)</label>
-          <label class="check"><input type="checkbox" id="e-cmp" ${set.compare ? "checked" : ""}> 따라 말할 때 내 목소리 녹음 → 튜터 발음과 비교</label>
+          <label class="check"><input type="checkbox" id="e-cmp" ${set.compare ? "checked" : ""}> 🎙 내 발음 녹음 버튼 (녹음해서 튜터 발음과 비교)</label>
           <p class="note" style="margin:4px 0 6px">수업 전체 기록</p>
           <div class="topics" data-g="rec">${[["off", "기록 안 함"], ["audio", "🎙 수업 녹음"], ["video", "🎥 수업 영상 녹화"]].map(([v, l]) => `<button data-v="${v}" class="${set.rec === v ? "on" : ""}">${l}</button>`).join("")}</div>
           <p class="note" style="margin:0">${SRc ? "발음 채점은 브라우저의 영어 음성 인식(구글·애플)으로 '알아들은 만큼'을 재요 — 말소리가 그 회사 서버로 가요. 녹음·영상은 이 기기에만 저장돼요." : "⚠️ 이 브라우저는 음성 인식이 없어 채점이 안 돼요. 안드로이드·PC는 Chrome, 아이폰은 Safari로 열어 주세요. 녹음해서 직접 비교는 돼요."}</p>
         </div></details>
+      <details class="card more"><summary>🎤 마이크 허용 창이 매번 뜨면</summary>
+        <ul class="steps" style="margin-top:10px">
+          <li><b>안드로이드 (Chrome)</b>: 허용 창에서 '이번만 허용' 말고 <b>'방문할 때마다 허용'</b>(또는 '허용')을 눌러 주세요. 이미 '이번만'을 골랐다면 주소창 왼쪽 아이콘 → <b>권한</b> → 마이크·카메라를 '허용'으로.</li>
+          <li><b>아이폰 (Safari)</b>: 주소창 왼쪽 <b>'가가'</b> → <b>웹사이트 설정</b> → 마이크·카메라를 <b>'허용'</b>으로. (설정 앱 → 앱 → Safari → 마이크·카메라 → '허용'도 같아요)</li>
+          <li><b>홈 화면에 설치</b>해서 쓰면 더 편해요 — 홈의 '📲 폰에 설치하기'.</li>
+        </ul>
+        <p class="note" style="margin:0">앱은 채점할 때와 내 발음을 녹음할 때만 마이크를 잠깐 써요.</p></details>
       <p class="note">지금은 정해진 대본으로 하는 수업이에요. 튜터와 아무 말이나 주고받는 자유 대화는 다음 단계(AI 연결)에서 붙여요.</p>`);
     on(".tutors button", "click", e => { setE("tutor", e.currentTarget.dataset.t); $view.querySelectorAll(".tutors button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); });
     on("#hi", "click", () => { const t = tutorOf(eset().tutor); speak(t, t.hello, eset().slow); });
@@ -245,11 +313,14 @@
         </div>
         <div class="prog"><i id="pg"></i></div>
       </div>
-      <div class="card task" id="task"><p class="note" style="margin:0">연결하는 중…</p></div>
+      <div class="card task" id="task"><button class="btn coral block connect" id="connect">📞 ${esc(t.name)} 선생님과 연결하기</button><p class="note" style="margin:10px 0 0">소리를 켜 주세요. 처음 한 번 마이크·카메라 허용을 물어보면 '허용'을 눌러 주세요.</p></div>
       <div class="row"><button class="btn ghost small" id="again">🔊 다시 듣기</button><button class="btn ghost small" id="slow">🐢 천천히</button><button class="btn ghost small" id="bye">📴 끝내기</button></div>`);
     on("#again", "click", () => C && C.lastSay && say(C.lastSay[0], C.lastSay[1], eset().slow));
     on("#slow", "click", () => C && C.lastSay && say(C.lastSay[0], C.lastSay[1], true));
     on("#bye", "click", () => { if (confirm("수업을 끝낼까요? 지금까지 한 것만 저장해요.")) finish(true); });
+    await new Promise(r => on("#connect", "click", () => { unlockAudio(t); r(); }));
+    if (!C || C !== me || !C.alive) return;
+    task(`<p class="note" style="margin:0">연결하는 중…</p>`);
     await openMedia(set);
     if (!C || C !== me || !C.alive) return hangup();
     if (C.stream && C.stream.getVideoTracks().length) { const v = document.getElementById("me"); v.srcObject = C.stream; v.hidden = false; }
@@ -286,7 +357,8 @@
   async function stepSpeak(s, kind) {
     const target = kind === "repeat" ? s.repeat : s.answer;
     C.lastSay = [target, s.ko];
-    const item = { kind, text: target, ko: s.ko, score: null, heard: "", tries: 0, pass: false };
+    const item = { kind, text: target, ko: s.ko, score: null, heard: "", tries: 0, pass: false, auto: 0 };
+    let lastMine = null, lastRes = null, lastHeard = null;
     C.items.push(item);
     const draw = (res, heard, myBlob, msg) => {
       const el = task(`
@@ -297,8 +369,9 @@
         ${kind === "answer" ? `<p class="tip">💡 ${esc(s.hint)} · 예: <b>${esc(s.model)}</b></p>` : ""}
         ${heard != null ? `<div class="heard ${item.pass ? "ok" : ""}"><span>알아들은 말</span><b>${heard ? esc(heard) : "(못 알아들었어요)"}</b>${res ? `<em>${res.score}점</em>` : ""}</div>` : ""}
         ${msg ? `<p class="msg">${msg}</p>` : ""}
-        <button class="mic" id="mic" ${SRc ? "" : "disabled"}><span>🎤</span>${item.tries ? "다시 말하기" : "눌러서 말하기"}</button>
+        <button class="mic" id="mic" ${SRc ? "" : "disabled"}><span>🎤</span>${item.tries ? "다시 말하기 (채점)" : "눌러서 말하기 (채점)"}</button>
         <div class="row" style="margin-top:10px">
+          ${eset().compare ? `<button class="btn ghost small" id="recme">🎙 내 발음 녹음</button>` : ""}
           ${myBlob ? `<button class="btn ghost small" id="mine">▶ 내 발음</button>` : ""}
           <button class="btn ghost small" id="model">🔊 튜터 발음</button>
           <button class="btn ${item.pass ? "coral" : "ghost"} small" id="nx">${item.pass ? "다음 ▶" : "건너뛰기"}</button>
@@ -307,37 +380,54 @@
       if (!el) return;
       on("#model", "click", () => say(kind === "repeat" ? target : s.model, s.ko, true));
       on("#nx", "click", () => { if (C) { act("idle"); next(); } });
-      if (myBlob) on("#mine", "click", () => { const a = new Audio(URL.createObjectURL(myBlob)); a.play().catch(() => toast("재생이 안 돼요")); });
-      on("#mic", "click", async e => {
-        const b = e.currentTarget; b.disabled = true; b.classList.add("on"); b.innerHTML = "<span>👂</span>듣고 있어요… 말해 보세요";
-        if (synth) synth.cancel();
+      if (myBlob) on("#mine", "click", () => { stopVoice(); const a = new Audio(URL.createObjectURL(myBlob)); a.play().catch(() => toast("재생이 안 돼요")); });
+      on("#recme", "click", async e => {
+        const b = e.currentTarget; if (b.dataset.busy) return; b.dataset.busy = "1";
+        stopVoice();
+        const blob = await recordMine(stopFn => { b.textContent = "⏺ 녹음 중… (누르면 멈춤)"; b.onclick = () => stopFn(); });
+        if (!C || !C.alive) return;
+        if (blob && blob.size) { lastMine = blob; draw(lastRes, lastHeard, blob, "▶ 내 발음과 🔊 튜터 발음을 번갈아 들어 보세요"); }
+        else { delete b.dataset.busy; b.textContent = "🎙 내 발음 녹음"; }
+      });
+      const startListen = async () => {
+        const b = document.getElementById("mic");
+        if (!b || !C || !C.alive || C.sr) return;
+        b.classList.add("on"); b.innerHTML = "<span>👂</span>듣고 있어요… 다 말했으면 한 번 더 누르세요";
+        stopVoice();
         act("nod");
-        const stopMine = startAttemptRec();
-        const r = await listen(txt => { const hv = document.querySelector(".mic"); if (hv) hv.innerHTML = `<span>👂</span>${esc(txt)}`; });
-        const blob = stopMine ? await stopMine() : null;
+        const good = kind === "repeat" ? (txt => scoreWords(target, txt).score >= 100) : (txt => accepts(s, txt) && words(txt).length >= 2);
+        const r = await listen(txt => { const hv = document.querySelector(".mic"); if (hv) hv.innerHTML = `<span>👂</span>${esc(txt)} <small>· 다 말했으면 누르기</small>`; }, good);
+        const blob = lastMine;
         if (!C || !C.alive) return;
         item.tries++;
-        if (r.err && !(r.alts || []).length) {
-          const m = { "not-allowed": "마이크 권한이 필요해요", "no-speech": "소리가 안 들렸어요. 조금 크게 말해 보세요", "network": "인터넷이 필요해요", "audio-capture": "마이크를 찾을 수 없어요" }[r.err] || "다시 해 볼까요?";
-          return draw(null, "", blob, m);
+        const alts = r.alts || [];
+        const again = async () => { if (C && C.alive && item.auto < 2) { item.auto++; await sleep(250); startListen(); } };
+        if (!alts.length) {
+          const hard = { "not-allowed": "마이크 권한이 필요해요 — 주소창의 마이크 허용을 확인해 주세요", "service-not-allowed": "이 브라우저에서는 음성 인식이 막혀 있어요", "network": "음성 인식은 인터넷이 필요해요", "audio-capture": "마이크를 찾을 수 없어요" }[r.err];
+          if (hard) return draw(null, "", blob, hard);
+          draw(null, "", blob, "못 들었어요 — 다시 들을게요. 💡 마이크 가까이, 또박또박");
+          await say(pickOne(E.notHeard), "", false);
+          return again();
         }
-        let heard = (r.alts || [])[0] || "", res = null;
+        let heard = alts[0] || "", res = null;
         if (kind === "repeat") {
           // 여러 후보 중 목표 문장에 가장 가까운 것
           let best = null;
-          (r.alts || []).forEach(a => { const x = scoreWords(target, a); if (!best || x.score > best.score) { best = x; heard = a; } });
-          res = best || scoreWords(target, heard);
-          item.score = Math.max(item.score || 0, res.score); item.heard = heard; item.pass = res.score >= 80;
+          alts.forEach(a => { const x = scoreWords(target, a); if (!best || x.score > best.score) { best = x; heard = a; } });
+          res = best;
+          item.score = Math.max(item.score || 0, res.score); item.heard = heard; item.pass = item.pass || res.score >= PASS;
         } else {
-          const okAlt = (r.alts || []).find(a => accepts(s, a));
+          const okAlt = alts.find(a => accepts(s, a));
           if (okAlt) heard = okAlt;
-          item.heard = heard; item.pass = !!okAlt; item.score = item.pass ? 100 : Math.max(item.score || 0, 0);
+          item.heard = heard; item.pass = item.pass || !!okAlt; item.score = okAlt ? 100 : Math.max(item.score || 0, 0);
         }
+        lastRes = res; lastHeard = heard;
         const praise = pickOne(E.praise), retry = pickOne(E.retry);
-        if (item.pass) { draw(res, heard, blob, `🎉 ${esc(praise)}`); act("praise"); await say(praise, "", false); }
-        else if (kind === "repeat") { draw(res, heard, blob, `빨간 단어를 들어 보고 다시! — ${esc(retry)}`); await say(retry, "", false); }
-        else { draw(null, heard, blob, `이렇게 말해 볼까요? <b>${esc(s.model)}</b>`); await say(`You can say, ${s.model}`, "", eset().slow); }
-      });
+        if ((kind === "repeat" && res.score >= PASS) || (kind === "answer" && item.score === 100)) { draw(res, heard, blob, `🎉 ${esc(praise)}`); act("praise"); await say(praise, "", false); }
+        else if (kind === "repeat") { draw(res, heard, blob, `빨간 단어를 잘 듣고 다시! — ${esc(retry)}`); await say(retry, "", false); await say(target, s.ko, true); await again(); }
+        else { draw(null, heard, blob, `이렇게 말해 볼까요? <b>${esc(s.model)}</b>`); await say(`You can say, ${s.model}`, "", eset().slow); await again(); }
+      };
+      on("#mic", "click", () => { if (C && C.sr) { try { C.sr.stop(); } catch (x) { /* 무시 */ } return; } item.auto = 0; startListen(); });
     };
     draw(null, null, null, "");
     await say(kind === "repeat" ? `Repeat after me. ${target}` : target, s.ko, eset().slow);
@@ -347,7 +437,7 @@
     if (!C || !C.alive) return;
     const c = C;
     c.alive = false; clearInterval(c.tick);
-    if (synth) synth.cancel();
+    stopVoice();
     let blob = null;
     if (c.rec && c.rec.state !== "inactive") blob = await new Promise(res => { c.rec.onstop = () => res(new Blob(c.recChunks, { type: c.recMime || "audio/webm" })); try { c.rec.stop(); } catch (x) { res(null); } });
     if (c.stream) c.stream.getTracks().forEach(t => t.stop());

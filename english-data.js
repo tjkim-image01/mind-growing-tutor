@@ -91,6 +91,7 @@ window.ENGLISH = {
     }
   ],
   praise: ["Great job!", "Excellent!", "Wonderful!", "Nice!", "Perfect!", "You got it!"],
+  notHeard: ["Sorry, I didn't catch that. Could you say it again?", "Hmm, I couldn't hear you. One more time, please!"],
   retry: ["Almost! Let's try once more.", "Good try! One more time.", "Close! Listen and try again."]
 };
 // 튜터 그림·영상 경로 채우기 — "face" = 얼굴 그림만, 영상이 생기면 { idle, talk, nod, praise } 를 더함
