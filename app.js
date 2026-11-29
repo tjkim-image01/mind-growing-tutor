@@ -86,6 +86,7 @@
     const n = S.records.filter(r => r.kid === k.id).length;
     h(`
       <div class="intro">🌱 <b>마인드 그로잉 튜터</b>는 정답 대신 질문으로 생각을 키워요. 오늘의 문제를 풀고, 어디서 막혔는지 남겨 보세요.</div>
+      ${TS && TS.started ? `<button class="tile wide live-banner" data-go="${TS.ended ? "tableend" : "table"}"><span class="ic">${TS.ended ? "📝" : "🔴"}</span><div><b>${TS.ended ? "식탁 수업 결과지를 마저 써 주세요" : "식탁 수업 진행 중"}</b><br><span>${TS.ended ? "눌러서 결과지 이어 쓰기" : "눌러서 수업으로 돌아가기"}</span></div></button>` : ""}
       <div class="hello"><h2>${esc(k.name)}, 오늘은 어떤 생각을 해 볼까?</h2><p>${esc(k.grade)} · 기록 ${n}개 · <a href="#kid">사람 바꾸기</a></p></div>
       <div class="menu">
         ${k.grade === "어른"
@@ -93,7 +94,7 @@
           : `<button class="tile wide main" data-go="tutor"><span class="ic">💬</span><div><b>튜터와 문제 풀기</b><br><span>📅 오늘의 문제가 기다려요 · 직접 적어도 돼요</span></div></button>`}
         <button class="tile" data-go="demo"><span class="ic">🍎</span><b>시연 대화 보기</b><span>영상 속 사과·배 문제 대화</span></button>
         <button class="tile" data-go="records"><span class="ic">📒</span><b>기록</b><span>어디서 막혔는지 모아 보기</span></button>
-        <button class="tile" data-go="table"><span class="ic">🍽️</span><b>식탁 질문 15분</b><span>정답 없는 질문 + 꼬리질문</span></button>
+        <button class="tile" data-go="table"><span class="ic">🍽️</span><b>식탁 수업 15분</b><span>함께 · 혼자(AI가 반대편) · 녹음 · 결과지</span></button>
         <button class="tile" data-go="sched"><span class="ic">🗓️</span><b>스크린 시간표</b><span>하루 3칸, 그림으로 저장</span></button>
         <button class="tile" data-go="install"><span class="ic">📲</span><b>폰에 설치하기</b><span>안드로이드 · 아이폰 · PC</span></button>
         <button class="tile" data-go="about"><span class="ic">ℹ️</span><b>이 앱은?</b><span>시험판 안내</span></button>
@@ -373,7 +374,7 @@
       </div>
       ${mine.length ? mine.map(r => `
         <div class="card rec" data-id="${r.id}">
-          <div class="d">${fmtDate(r.at)}${r.src === "demo" ? " · 시연 연습" : ""}</div>
+          <div class="d">${fmtDate(r.at)}${r.src === "demo" ? " · 시연 연습" : ""}${r.src === "table" ? ` · 🍽️ 식탁 수업${r.table.mode === "solo" ? " (혼자)" : ""}` : ""}</div>
           <div class="p">${esc(r.problem.length > 60 ? r.problem.slice(0, 60) + "…" : r.problem)}</div>
           <div class="tags">${r.stuck ? `<span class="tag c">막힘: ${esc(r.stuck)}</span>` : ""}${r.explained ? '<span class="tag ok">직접 설명 ✔</span>' : ""}</div>
         </div>`).join("") : `<div class="empty">아직 기록이 없어요.<br>튜터와 문제를 풀고 기록을 남겨 보세요.</div>`}
@@ -405,6 +406,7 @@
     const r = S.records.find(x => x.id === id);
     if (!r) return go("records");
     const row = (t, v) => v ? `<dl class="kv"><dt>${t}</dt><dd>${esc(v)}</dd></dl>` : "";
+    if (r.src === "table" && r.table) return recTable(r, row);
     h(`
       <div class="card">
         <div class="note">${fmtDate(r.at)}</div>
@@ -419,33 +421,479 @@
     });
   };
 
-  // ---------- 식탁 질문 15분 ----------
-  let timerId = null;
-  routes.table = () => {
-    top("식탁 질문 15분", true);
-    let qi = Math.floor(Math.random() * T.questions.length);
-    let left = 15 * 60;
-    clearInterval(timerId); timerId = null;
+  // 식탁 수업 결과지 보기
+  function recTable(r, row) {
+    const x = r.table;
     h(`
-      <p class="lead">휴대폰은 바구니에! 정답 없는 질문 하나에, 꼬리질문 세 개.</p>
-      <div class="q-card"><div class="n" id="qn"></div><div class="q" id="qq"></div></div>
-      <div class="row" style="margin-bottom:14px"><button class="btn ghost" id="qnext">다른 질문</button></div>
-      <div class="card"><h3>꼬리질문</h3><ol class="follow">${T.follow.map(f => `<li>${esc(f)}</li>`).join("")}</ol></div>
-      <div class="card"><div class="timer" id="tm">15:00</div><div class="row"><button class="btn coral" id="tgo">시작</button><button class="btn ghost" id="treset">처음으로</button></div></div>`);
-    const show = () => { $view.querySelector("#qn").textContent = `질문 ${qi + 1} / ${T.questions.length}`; $view.querySelector("#qq").textContent = T.questions[qi]; };
-    const draw = () => { $view.querySelector("#tm").textContent = `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`; };
-    show();
-    on("#qnext", "click", () => { qi = (qi + 1) % T.questions.length; show(); });
-    on("#tgo", "click", e => {
-      if (timerId) { clearInterval(timerId); timerId = null; e.currentTarget.textContent = "계속"; return; }
-      e.currentTarget.textContent = "잠깐 멈춤";
-      timerId = setInterval(() => {
-        if (!document.getElementById("tm")) { clearInterval(timerId); timerId = null; return; }
-        left--; draw();
-        if (left <= 0) { clearInterval(timerId); timerId = null; toast("15분 끝! 오늘 나온 생각 중 가장 좋았던 건?"); if (navigator.vibrate) navigator.vibrate(300); }
-      }, 1000);
+      <div class="card">
+        <div class="tags" style="margin-bottom:10px"><span class="tag">${fmtDate(r.at)}</span><span class="tag">${mmss(x.secs || 0)} 동안</span><span class="tag">${x.mode === "solo" ? "🙋 혼자 · AI 교육자" : "👪 함께"}</span>${x.fun ? `<span class="tag c">${esc(x.fun)}</span>` : ""}</div>
+        ${row(x.mode === "solo" ? "나" : "함께한 사람", x.people)}
+        ${x.ai ? row("AI 교육자", `${x.ai.role} · ${x.ai.power}`) : ""}
+      </div>
+      ${x.qs.map((q, i) => `<div class="card"><h3>${i + 1}. ${esc(q.q)}</h3>${q.notes ? `<p class="pre">${esc(q.notes)}</p>` : `<p class="note">적은 의견이 없어요</p>`}</div>`).join("")}
+      <div class="card">
+        ${row(x.mode === "solo" ? "AI 반대 의견에 내 생각으로 답했나요?" : "모두 말할 기회가 있었나요?", x.turn)}
+        ${row(x.mode === "solo" ? "AI 말에 생각이 흔들린 적이 있었나요?" : "다른 의견도 끝까지 들어 봤나요?", x.opp)}
+        ${x.follow && x.follow.length ? row("써 본 꼬리질문", x.follow.join(" / ")) : ""}
+        ${row("생각이 바뀐 순간", r.changed)}
+        ${row("가장 좋았던 생각", x.best ? x.best + (x.bestWho ? ` (${x.bestWho})` : "") : "")}
+        ${row("칭찬", r.praise)}${row("다음에 이어서 이야기할 질문", x.next)}
+        ${row("AI가 정리한 결과", r.memo)}
+      </div>
+      ${x.media ? `<div class="card"><h3>${x.media.kind === "video" ? "🎥 영상" : "🎙 녹음"}</h3><div id="player"><p class="note">불러오는 중…</p></div></div>` : ""}
+      ${x.transcript ? `<details class="card"><summary><b>${x.mode === "solo" ? "AI와 나눈 대화" : "받아쓴 전체 글"}</b></summary><p class="pre" style="margin-top:10px">${esc(x.transcript)}</p></details>` : ""}
+      <div class="row"><button class="btn coral" id="cpres">📋 결과지 글로 복사</button><button class="btn ghost" id="again">🍽️ 새 식탁 수업</button></div>
+      <button class="btn ghost block" id="del" style="margin-top:10px">이 결과지 지우기</button>`);
+    if (x.media) {
+      IDB.get(r.id).then(blob => {
+        const $p = $view.querySelector("#player"); if (!$p) return;
+        if (!blob) { $p.innerHTML = `<p class="note">이 기기에는 파일이 없어요 (다른 기기에서 불러온 기록이거나 저장이 안 됐어요).</p>`; return; }
+        const el = document.createElement(x.media.kind === "video" ? "video" : "audio");
+        el.controls = true; el.src = URL.createObjectURL(blob); el.className = "media"; if (x.media.kind === "video") el.playsInline = true;
+        $p.innerHTML = ""; $p.appendChild(el);
+        const b = document.createElement("button"); b.className = "btn ghost small block"; b.style.marginTop = "8px";
+        b.textContent = `💾 파일로 저장 (${(blob.size / 1048576).toFixed(1)}MB)`;
+        b.onclick = () => download(blob, `식탁수업_${new Date(r.at).toISOString().slice(0, 10)}.${extOf(x.media.mime || blob.type)}`);
+        $p.appendChild(b);
+      }).catch(() => { const $p = $view.querySelector("#player"); if ($p) $p.innerHTML = `<p class="note">파일을 열 수 없어요.</p>`; });
+    }
+    on("#cpres", "click", async () => toast((await copy(tableText(r))) ? "복사했어요! 가족 단톡방에 붙여 넣어 보세요" : "복사가 안 됐어요"));
+    on("#again", "click", () => go("table"));
+    on("#del", "click", () => {
+      if (!confirm("이 결과지와 녹음을 지울까요? 되돌릴 수 없어요.")) return;
+      S.records = S.records.filter(y => y.id !== r.id); save(); IDB.del(r.id).catch(() => {}); toast("지웠어요"); go("records");
     });
-    on("#treset", "click", () => { clearInterval(timerId); timerId = null; left = 15 * 60; draw(); $view.querySelector("#tgo").textContent = "시작"; });
+  }
+
+  // ---------- 식탁 수업 15분 (함께 하기 · 혼자 하기) ----------
+  // 함께: 녹음·영상 + 자동 받아쓰기 → 끝나면 바로 결과지(설문). 혼자: AI 챗봇이 반대편에 서는 교육자.
+  const TSET_DEF = { mode: "together", rec: "audio", stt: true, mins: 15, people: "", aiRole: "oppose", aiPower: "normal" };
+  const tset = () => Object.assign({}, TSET_DEF, S.tableSet || {});
+  const setT = (key, val) => { S.tableSet = Object.assign(tset(), { [key]: val }); save(); };
+  const SRc = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const mmss = s => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  const peopleOf = str => String(str || "").split(/[,，·/]+/).map(x => x.trim()).filter(Boolean);
+  const AIROLE = { oppose: "🥊 반대 의견 토론자", socratic: "❓ 질문만 하는 소크라테스", switch: "🔁 찬성·반대 번갈아" };
+  const AIPOW = { gentle: "🌱 부드럽게", normal: "🙂 보통", strong: "🔥 끈질기게" };
+  const RECK = { off: "기록 안 함", audio: "🎙 녹음", video: "🎥 영상 녹화" };
+
+  // 녹음·영상 파일은 크기가 커서 localStorage 대신 이 기기의 IndexedDB 에 둠
+  const IDB = (() => {
+    let p = null;
+    const db = () => p || (p = new Promise((res, rej) => {
+      const r = indexedDB.open("mind-growing-media", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("m");
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+    const tx = (mode, fn) => db().then(d => new Promise((res, rej) => {
+      const t = d.transaction("m", mode), q = fn(t.objectStore("m"));
+      t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+    }));
+    return { put: (k, v) => tx("readwrite", s => s.put(v, k)), get: k => tx("readonly", s => s.get(k)), del: k => tx("readwrite", s => s.delete(k)) };
+  })();
+  const pickMime = kind => {
+    const c = kind === "video" ? ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"] : ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+    return c.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || "";
+  };
+  const extOf = mime => /mp4/.test(mime) ? (/video/.test(mime) ? "mp4" : "m4a") : /ogg/.test(mime) ? "ogg" : "webm";
+  const download = (blob, name) => {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+
+  // 진행 중인 수업 (한 번에 하나)
+  let TS = null, tick = null, wl = null;
+  const newSession = (set, qi) => ({
+    mode: set.mode, mins: set.mins, left: set.mins * 60, el: 0, run: false, started: 0, ended: false,
+    qi, q: T.questions[qi], qs: [], segs: [], interim: "", who: "", recKind: set.rec, stt: !!(set.stt && SRc), sttErr: "",
+    people: set.people, media: null, sr: null, form: null
+  });
+  // 결과지를 쓰다 말고 창을 닫아도 글은 남게 (녹음 파일은 메모리에만 있어 사라짐)
+  const saveDraft = () => {
+    if (!TS || !TS.started) return;
+    const { mode, mins, el, started, ended, q, qs, segs, people, form, recKind } = TS;
+    S.tableDraft = { mode, mins, el, started, ended, q, qs, segs, people, form, recKind, kid: S.cur }; save();
+  };
+  if (S.tableDraft) {
+    const d = S.tableDraft;
+    TS = Object.assign(newSession(tset(), 0), d, { run: false, ended: true, media: null, sr: null, restored: true });
+  }
+  async function wake(onoff) {
+    try {
+      if (onoff && navigator.wakeLock && !wl) { wl = await navigator.wakeLock.request("screen"); wl.addEventListener("release", () => { wl = null; }); }
+      else if (!onoff && wl) { await wl.release(); wl = null; }
+    } catch (e) { /* 화면 꺼짐 막기를 못 하는 브라우저 */ }
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && TS && TS.run) wake(true); });
+  const markQ = () => { const t = TS; if (t && t.started && (!t.qs.length || t.qs[t.qs.length - 1].q !== t.q)) t.qs.push({ q: t.q, t: t.el }); };
+
+  async function startMedia(t) {
+    if (!navigator.mediaDevices || !window.MediaRecorder) { t.recKind = "off"; toast("이 브라우저는 녹음을 못 해요"); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(t.recKind === "video"
+        ? { audio: true, video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } } } : { audio: true });
+      const mime = pickMime(t.recKind);
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      const chunks = [];
+      rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.start(1000);
+      t.media = { kind: t.recKind, stream, rec, chunks, mime: rec.mimeType || mime, blob: null };
+    } catch (e) { t.recKind = "off"; toast("마이크·카메라를 쓸 수 없어요 — 허용했는지 확인해 주세요"); }
+  }
+  function stopMedia(t) {
+    return new Promise(res => {
+      const m = t.media;
+      if (!m || !m.rec) return res();
+      const fin = () => { m.blob = new Blob(m.chunks, { type: m.mime || (m.kind === "video" ? "video/webm" : "audio/webm") }); m.chunks = []; m.stream.getTracks().forEach(x => x.stop()); res(); };
+      if (m.rec.state === "inactive") return fin();
+      m.rec.onstop = fin;
+      try { m.rec.stop(); } catch (e) { fin(); }
+    });
+  }
+  function startSTT(t) {
+    if (!SRc || !t.stt) return;
+    const sr = new SRc();
+    sr.lang = "ko-KR"; sr.continuous = true; sr.interimResults = true;
+    sr.onresult = e => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i], txt = r[0].transcript.trim();
+        if (r.isFinal) { if (txt) t.segs.push({ t: t.el, q: Math.max(0, t.qs.length - 1), who: t.who, text: txt }); }
+        else interim += txt + " ";
+      }
+      t.interim = interim.trim(); drawLive();
+    };
+    sr.onerror = e => {
+      const m = { "not-allowed": "받아쓰기 권한이 없어요 (마이크 허용 필요)", "service-not-allowed": "이 브라우저에서는 받아쓰기가 막혀 있어요", "audio-capture": "이 기기는 녹음과 받아쓰기를 같이 못 해요 — 녹음은 계속돼요", "network": "받아쓰기는 인터넷이 필요해요 — 녹음은 계속돼요" }[e.error];
+      if (m) { t.sttErr = m; t.stt = false; drawLive(); }
+    };
+    sr.onend = () => { if (t.run && t.stt && t.sr === sr) setTimeout(() => { if (t.run && t.stt && t.sr === sr) { try { sr.start(); } catch (x) { /* 이미 켜짐 */ } } }, 250); };
+    t.sr = sr;
+    try { sr.start(); } catch (x) { /* 무시 */ }
+  }
+  function stopSTT(t) { const sr = t.sr; t.sr = null; if (sr) { try { sr.stop(); } catch (x) { /* 무시 */ } } }
+
+  async function startLesson() {
+    const t = TS;
+    if (t.run) return;
+    const first = !t.started;
+    if (first) { t.started = Date.now(); markQ(); if (t.recKind !== "off") await startMedia(t); }
+    else if (t.media && t.media.rec && t.media.rec.state === "paused") t.media.rec.resume();
+    t.run = true; startSTT(t); wake(true);
+    clearInterval(tick);
+    tick = setInterval(() => {
+      if (!t.run) return;
+      t.el++; t.left--;
+      if (t.el % 10 === 0) saveDraft();
+      drawLive();
+      if (t.left === 0) { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); toast("15분 끝! 바로 결과지를 써요"); finishLesson(); }
+    }, 1000);
+    if (first) renderTable(); else drawLive();
+  }
+  function pauseLesson() {
+    const t = TS; if (!t || !t.run) return;
+    t.run = false; clearInterval(tick); stopSTT(t); wake(false);
+    if (t.media && t.media.rec && t.media.rec.state === "recording") t.media.rec.pause();
+    saveDraft(); drawLive();
+  }
+  async function finishLesson() {
+    const t = TS; if (!t || t.ended) return;
+    t.run = false; clearInterval(tick); stopSTT(t); wake(false);
+    if (!t.started) { t.started = Date.now(); markQ(); }
+    await stopMedia(t);
+    await new Promise(r => setTimeout(r, 500)); // 마지막 받아쓰기 조각 기다리기
+    t.ended = true; t.interim = ""; saveDraft();
+    go("tableend");
+  }
+
+  // 화면이 이 수업 화면일 때만 숫자·받아쓰기를 새로 그림
+  function drawLive() {
+    const t = TS, $tm = document.getElementById("tm");
+    if (!t || !$tm) return;
+    $tm.textContent = mmss(Math.max(0, t.left));
+    const $go = document.getElementById("tgo");
+    if ($go) $go.textContent = t.run ? "⏸ 잠깐 멈춤" : t.started ? "▶ 계속" : (t.recKind !== "off" ? "▶ 시작 (기록도 같이)" : "▶ 시작");
+    const $st = document.getElementById("tst");
+    if ($st) {
+      const bits = [];
+      if (t.started) bits.push(t.run ? (t.media ? `<span class="dot"></span>${t.media.kind === "video" ? "영상 녹화 중" : "녹음 중"}` : "진행 중") : "⏸ 멈춤");
+      if (t.stt && t.run) bits.push("📝 받아쓰는 중");
+      if (t.sttErr) bits.push(`⚠️ ${esc(t.sttErr)}`);
+      if (t.started) bits.push(`이야기한 질문 ${t.qs.length}개`);
+      $st.innerHTML = bits.join(" · ");
+    }
+    const $tx = document.getElementById("tx");
+    if ($tx) {
+      const last = t.segs.slice(-14);
+      $tx.innerHTML = (last.length || t.interim)
+        ? last.map(s => `<p><span class="tt">${mmss(s.t)}</span>${s.who ? `<b>${esc(s.who)}</b> ` : ""}${esc(s.text)}</p>`).join("") + (t.interim ? `<p class="interim">${esc(t.interim)}</p>` : "")
+        : `<p class="note" style="margin:0">${t.stt ? "말하면 여기에 글로 나와요." : "받아쓰기가 꺼져 있어요. 끝나고 결과지에 직접 적어도 돼요."}</p>`;
+      $tx.scrollTop = $tx.scrollHeight;
+    }
+  }
+
+  function soloPrompt(k, t, mine) {
+    const set = tset();
+    const role = {
+      oppose: "너는 내 반대편에 서는 토론 상대다. 내가 어떤 의견을 말하든, 반대 입장에서 근거를 하나씩 들어 반론해. 그래야 내가 내 생각을 더 단단하게 다듬을 수 있어.",
+      socratic: "너는 네 의견을 말하지 않고 질문만 하는 소크라테스식 교육자다. 내 말 속의 근거와 숨은 가정을 하나씩 묻기만 해.",
+      switch: "처음에는 내 반대편에 서서 반론해. 내가 생각을 바꾸면, 이번에는 바뀐 생각의 반대편에 서. 번갈아 서서 내가 양쪽을 다 보게 해 줘."
+    }[set.aiRole];
+    const pow = { gentle: "반론은 부드럽게 해. 반론하기 전에 내 말의 좋은 점을 먼저 하나 인정해 줘.", normal: "반론은 분명하게, 하지만 친절하게 해.", strong: "반론은 끈질기게 해. 내가 근거 없이 말하면 쉽게 물러서지 마. 다만 무례하거나 비웃는 말은 절대 하지 마." }[set.aiPower];
+    return [
+      "너는 우리 집 '식탁 수업'의 AI 교육자다. 오늘은 내가 혼자 수업해.",
+      `학습자: ${k.name} (${k.grade}). 이 나이에 맞는 쉬운 말로 이야기해 줘.`,
+      `역할: ${role}`,
+      `세기: ${pow}`,
+      "규칙:",
+      "1) 한 번에 말은 짧게(3문장 이내), 질문은 하나만 한다.",
+      "2) 정답이 있는 척하지 않는다. 사실로 확인되는 부분과, 생각이 갈리는 부분을 나눠서 말한다.",
+      "3) 대화 중에 꼬리질문 세 개를 한 번씩은 꼭 쓴다: \"왜 그렇게 생각해?\" / \"반대편이라면 뭐라고 할까?\" / \"가장 작은 사실부터 따져 보면?\"",
+      "4) 훈계하지 않는다. 칭찬은 노력과 과정(근거를 찾은 것, 생각을 바꾼 것)에 한다.",
+      `5) 10번쯤 주고받으면(약 ${t.mins}분) 나에게 '오늘의 내 생각 한 문장'을 직접 말하게 하고, 끝으로 결과지를 정리해 줘: 오늘 질문 / 내 처음 생각 / 네가 낸 반대 의견 / 바뀐 생각 / 내 마지막 한 문장 / 칭찬 한 줄 / 다음에 이어 볼 질문.`,
+      "개인정보(실명·학교·주소)는 묻지 마. 위험하거나 어른의 도움이 필요한 이야기가 나오면 부모님과 이야기하라고 해 줘.",
+      "",
+      `오늘의 질문: ${t.q}`,
+      mine ? `내 첫 생각: ${mine}` : "먼저 질문을 읽어 주고, 내 생각부터 물어보는 것으로 시작해.",
+    ].join("\n");
+  }
+
+  routes.table = () => {
+    top("식탁 수업 15분", true);
+    if (TS && TS.ended) {
+      h(`
+        <div class="card"><h3>📝 끝난 수업의 결과지가 아직 저장 안 됐어요</h3>
+          <p class="note">${fmtDate(TS.started)} · ${mmss(TS.el)} 동안 · 질문 ${TS.qs.length}개${TS.restored ? " · 녹음 파일은 창을 닫아서 사라졌어요 (받아쓴 글은 남아 있어요)" : ""}</p>
+          <div class="row"><button class="btn coral" id="cont">결과지 이어 쓰기</button><button class="btn ghost" id="drop">버리고 새 수업</button></div></div>`);
+      on("#cont", "click", () => go("tableend"));
+      on("#drop", "click", () => { if (!confirm("쓰던 결과지를 버릴까요?")) return; TS = null; delete S.tableDraft; save(); render(); });
+      return;
+    }
+    if (!TS) TS = newSession(tset(), Math.floor(Math.random() * T.questions.length));
+    renderTable();
+  };
+  function renderTable() {
+    const t = TS, k = kid(), set = tset(), busy = !!t.started, solo = t.mode === "solo";
+    const ppl = peopleOf(t.people);
+    h(`
+      <div class="seg" id="tmode">
+        <button data-m="together" class="${!solo ? "on" : ""}" ${busy ? "disabled" : ""}>👪 함께 하기</button>
+        <button data-m="solo" class="${solo ? "on" : ""}" ${busy ? "disabled" : ""}>🙋 혼자 · AI가 반대편</button>
+      </div>
+      <p class="lead">${solo ? "혼자 할 때는 AI 챗봇이 교육자가 돼서 내 의견의 반대편에 서 줘요. 끝나면 결과지를 써요." : "휴대폰은 바구니에! 정답 없는 질문 하나에 꼬리질문 세 개. 기록 버튼을 누르면 말이 글로 남고, 끝나면 바로 결과지가 열려요."}</p>
+      <div class="q-card"><div class="n" id="qn"></div><div class="q" id="qq"></div></div>
+      <div class="row" style="margin-bottom:10px">
+        <button class="btn ghost small" id="qnext">🔄 다른 질문</button>
+        <select class="sel" id="qsel" aria-label="질문 고르기"><option value="">📋 질문 목록에서 고르기</option>${T.questions.map((q, i) => `<option value="${i}">${i + 1}. ${esc(q)}</option>`).join("")}</select>
+      </div>
+      <details class="card more"><summary>✏️ 질문 직접 적기</summary>
+        <label class="f" style="margin-top:10px">우리 집 질문<input id="qown" placeholder="예: 교복은 꼭 있어야 할까?"></label>
+        <button class="btn ghost small block" id="qset">이 질문으로 이야기하기</button></details>
+      <div class="card"><h3>꼬리질문</h3><ol class="follow">${T.follow.map(f => `<li>${esc(f)}</li>`).join("")}</ol></div>
+      ${solo ? `
+      <div class="card"><h3>🤖 AI 교육자 설정 <span class="note">(다음에도 그대로)</span></h3>
+        <p class="note" style="margin:0 0 6px">AI의 역할</p>
+        <div class="topics" data-g="aiRole">${Object.entries(AIROLE).map(([v, l]) => `<button data-v="${v}" class="${set.aiRole === v ? "on" : ""}">${l}</button>`).join("")}</div>
+        <p class="note" style="margin:0 0 6px">반론 세기</p>
+        <div class="topics" data-g="aiPower">${Object.entries(AIPOW).map(([v, l]) => `<button data-v="${v}" class="${set.aiPower === v ? "on" : ""}">${l}</button>`).join("")}</div>
+        <label class="f">내 첫 생각 (선택 — 적으면 AI가 바로 반론부터 시작해요)<textarea id="mine" placeholder="예: 교복은 옛날에 계급을 나누려고 만든 것 같아"></textarea></label>
+        <button class="btn coral block" id="mk">AI 교육자 준비하기</button>
+        <div id="ready"></div>
+      </div>` : ""}
+      <div class="card" id="setcard"><h3>⚙️ 수업 설정 <span class="note">(다음에도 그대로)</span></h3>
+        <p class="note" style="margin:0 0 6px">기록 방식</p>
+        <div class="topics" data-g="rec">${Object.entries(RECK).map(([v, l]) => `<button data-v="${v}" class="${t.recKind === v ? "on" : ""}" ${busy ? "disabled" : ""}>${l}</button>`).join("")}</div>
+        <label class="check"><input type="checkbox" id="sstt" ${t.stt ? "checked" : ""} ${busy || !SRc ? "disabled" : ""}> 말을 글로 자동 받아쓰기${SRc ? "" : " (이 브라우저는 안 돼요 — Chrome·Safari에서 돼요)"}</label>
+        <div class="row">
+          <label class="f" style="flex:1">수업 시간<select id="smins" ${busy ? "disabled" : ""}>${[10, 15, 20, 30].map(m => `<option value="${m}" ${t.mins === m ? "selected" : ""}>${m}분</option>`).join("")}</select></label>
+          <label class="f" style="flex:2">${solo ? "나" : "함께한 사람 (쉼표로)"}<input id="spe" value="${esc(t.people)}" placeholder="${solo ? esc(k.name) : "예: 아빠, 엄마, 아들"}" ${busy ? "disabled" : ""}></label>
+        </div>
+        ${solo ? `<p class="note" style="margin:0">AI 음성 모드를 같은 폰에서 쓰면, 이 앱의 기록은 '기록 안 함'으로 두세요. 끝나고 AI 대화를 결과지에 붙여 넣으면 돼요.</p>` : ""}
+        <p class="note" style="margin:6px 0 0">받아쓰기는 브라우저의 음성 인식(구글·애플)을 써요 — 말소리가 그 회사 서버로 가서 글로 바뀌어요. 녹음·영상 파일은 이 기기 안에만 저장돼요.</p>
+      </div>
+      <div class="card live">
+        <div class="timer" id="tm"></div>
+        <div class="row"><button class="btn coral" id="tgo"></button><button class="btn" id="tend">✅ 끝내고 결과지 쓰기</button></div>
+        <p class="status" id="tst"></p>
+        <div id="pvbox"></div>
+        ${!solo && ppl.length ? `<p class="note" style="margin:8px 0 6px">지금 말하는 사람 (누르면 받아쓴 글에 이름이 붙어요)</p>
+        <div class="topics" id="who"><button data-w="" class="${!t.who ? "on" : ""}">모름</button>${ppl.map(p => `<button data-w="${esc(p)}" class="${t.who === p ? "on" : ""}">${esc(p)}</button>`).join("")}</div>` : ""}
+        ${t.stt || t.segs.length ? `<div class="txbox" id="tx"></div>` : ""}
+      </div>`);
+    const show = () => {
+      const i = T.questions.indexOf(t.q);
+      $view.querySelector("#qn").textContent = i >= 0 ? `질문 ${i + 1} / ${T.questions.length}${busy ? ` · 오늘 ${t.qs.length}번째 질문` : ""}` : "우리 집 질문";
+      $view.querySelector("#qq").textContent = t.q;
+    };
+    const setQ = q => { t.q = q; markQ(); show(); drawLive(); const r = $view.querySelector("#ready"); if (r) r.innerHTML = ""; };
+    show(); drawLive();
+    on("#tmode button", "click", e => { t.mode = e.currentTarget.dataset.m; setT("mode", t.mode); renderTable(); });
+    on("#qnext", "click", () => { t.qi = (T.questions.indexOf(t.q) + 1) % T.questions.length; setQ(T.questions[t.qi]); });
+    on("#qsel", "change", e => { if (e.target.value !== "") setQ(T.questions[+e.target.value]); e.target.value = ""; });
+    on("#qset", "click", () => { const v = $view.querySelector("#qown").value.trim(); if (!v) return toast("질문을 적어 주세요"); setQ(v); $view.querySelector(".more").open = false; });
+    on("[data-g] button", "click", e => {
+      const b = e.currentTarget, g = b.parentElement.dataset.g, v = b.dataset.v;
+      b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+      setT(g, v); if (g === "rec") { t.recKind = v; drawLive(); }
+      const r = $view.querySelector("#ready"); if (r && g !== "rec") r.innerHTML = "";
+    });
+    on("#sstt", "change", e => { t.stt = e.target.checked; setT("stt", t.stt); renderTable(); });
+    on("#smins", "change", e => { t.mins = +e.target.value; t.left = t.mins * 60; setT("mins", t.mins); drawLive(); });
+    on("#spe", "change", e => { t.people = e.target.value.trim(); setT("people", t.people); renderTable(); });
+    on("#who button", "click", e => { t.who = e.currentTarget.dataset.w; $view.querySelectorAll("#who button").forEach(x => x.classList.toggle("on", x === e.currentTarget)); });
+    on("#tgo", "click", () => (t.run ? pauseLesson() : startLesson()));
+    on("#tend", "click", () => {
+      if (!t.started && !confirm("앱으로 수업을 시작하지 않았어요. 앱 없이 한 수업의 결과지를 쓸까요?")) return;
+      if (t.started && t.left > 0 && !confirm("수업을 끝내고 결과지를 쓸까요?")) return;
+      finishLesson();
+    });
+    on("#mk", "click", async () => {
+      const text = soloPrompt(k, t, $view.querySelector("#mine").value.trim());
+      $view.querySelector("#ready").innerHTML = `
+        <div class="prompt-box" style="margin-top:12px">${esc(text)}</div>
+        <button class="btn coral block" id="cp">한 번에 복사하기</button>
+        <p class="note" style="margin:10px 0 0">ChatGPT·Claude·Gemini 어디든 새 대화에 붙여 넣고, 아래 ▶ 시작을 눌러 시간을 재요. 말로 하고 싶으면 AI 앱의 음성 모드를 써도 돼요.</p>`;
+      on("#cp", "click", async () => toast((await copy(text)) ? "복사했어요! AI 챗봇에 붙여 넣으세요" : "복사가 안 됐어요. 글을 길게 눌러 복사해 주세요"));
+    });
+    if (t.media && t.media.kind === "video" && t.media.stream) {
+      const v = document.createElement("video");
+      v.muted = true; v.playsInline = true; v.autoplay = true; v.className = "pv"; v.srcObject = t.media.stream;
+      $view.querySelector("#pvbox").appendChild(v);
+    }
+  }
+
+  // ---------- 식탁 수업 결과지 (설문) ----------
+  const FUN = ["😐 그저 그래", "🙂 괜찮았어", "😄 재미있었어", "🤩 또 하고 싶어"];
+  const TURN = ["네", "조금", "아니요"];
+  const OPP = ["네", "아니요"];
+  routes.tableend = () => {
+    const k = kid();
+    top("식탁 수업 결과지", true);
+    if (!TS || !TS.ended) return go("table");
+    const t = TS, solo = t.mode === "solo";
+    if (!t.qs.length) t.qs.push({ q: t.q, t: 0 });
+    const f = t.form || {};
+    const segText = i => t.segs.filter(s => s.q === i).map(s => (s.who ? `${s.who}: ` : "") + s.text).join("\n");
+    const fullText = () => t.qs.map((x, i) => {
+      const ss = t.segs.filter(s => s.q === i);
+      return ss.length ? `■ ${x.q}\n` + ss.map(s => `[${mmss(s.t)}] ${s.who ? s.who + ": " : ""}${s.text}`).join("\n") : "";
+    }).filter(Boolean).join("\n\n");
+    const pick = (g, list, val) => `<div class="topics" data-g="${g}">${list.map(x => `<button data-v="${esc(x)}" class="${val === x ? "on" : ""}">${esc(x)}</button>`).join("")}</div>`;
+    const m = t.media && t.media.blob && t.media.blob.size ? t.media : null;
+    h(`
+      <div id="rform"><p class="lead">수고했어요! 기억이 생생할 때 3분만. ${t.segs.length ? "받아쓴 말이 칸에 미리 들어가 있어요 — 고치기만 하면 돼요." : "생각난 만큼만 적어도 돼요."}</p>
+      <div class="card">
+        <div class="tags" style="margin-bottom:10px"><span class="tag">${fmtDate(t.started)}</span><span class="tag">${mmss(t.el)} 동안</span><span class="tag">${solo ? "🙋 혼자 · AI 교육자" : "👪 함께"}</span>${m ? `<span class="tag ok">${m.kind === "video" ? "🎥 영상" : "🎙 녹음"} 있음</span>` : ""}</div>
+        <label class="f">${solo ? "나" : "함께한 사람"}<input id="r-people" value="${esc(f.people != null ? f.people : t.people)}" placeholder="예: 아빠, 엄마, 아들"></label>
+      </div>
+      <h3 class="sec">1. 오늘 이야기한 질문</h3>
+      <div id="rqs">${t.qs.map((x, i) => `
+        <div class="card rq">
+          <label class="check"><input type="checkbox" class="r-on" data-i="${i}" ${f.off && f.off.includes(i) ? "" : "checked"}><b>${esc(x.q)}</b></label>
+          <label class="f">나온 생각 · 의견 (누가 무슨 말을 했나${solo ? " · AI의 반대 의견" : " · 반대 의견"})<textarea class="r-notes" data-i="${i}" placeholder="예: 아들 — 매일 빨아야 해서 불편해 / 아빠 — 옛날 계급을 나누려던 것">${esc(f.notes && f.notes[i] != null ? f.notes[i] : segText(i))}</textarea></label>
+        </div>`).join("")}</div>
+      <div class="card">
+        <label class="f">질문 더하기 (앱 밖에서 이야기한 질문도)<input id="r-addq" list="qlist" placeholder="질문을 적거나 목록에서 고르기"></label>
+        <datalist id="qlist">${T.questions.map(q => `<option value="${esc(q)}">`).join("")}</datalist>
+        <button class="btn ghost small block" id="r-add">+ 질문 더하기</button>
+      </div>
+      <h3 class="sec">2. 설문</h3>
+      <div class="card survey">
+        <p class="sq">오늘 대화는 어땠나요?</p>${pick("fun", FUN, f.fun)}
+        <p class="sq">${solo ? "AI의 반대 의견에 내 생각으로 답했나요?" : "모두 말할 기회가 있었나요?"}</p>${pick("turn", TURN, f.turn)}
+        <p class="sq">${solo ? "AI 말에 생각이 흔들린 적이 있었나요?" : "나와 다른 의견도 끝까지 들어 봤나요?"}</p>${pick("opp", OPP, f.opp)}
+        <p class="sq">써 본 꼬리질문</p>
+        ${T.follow.map((x, i) => `<label class="check"><input type="checkbox" class="r-fol" data-i="${i}" ${f.follow && f.follow.includes(i) ? "checked" : ""}> ${esc(x)}</label>`).join("")}
+        <label class="f">생각이 바뀐 순간 (누가, 어떻게)<input id="r-changed" value="${esc(f.changed || "")}" placeholder="예: 점수가 걸리면 화나지만, 좋아서 따라 그린 거면 괜찮다"></label>
+        <div class="row">
+          <label class="f" style="flex:3">오늘 가장 좋았던 생각 한 줄<input id="r-best" value="${esc(f.best || "")}" placeholder="예: AI 그림도 내 상상력을 더 빨리 그린 것"></label>
+          <label class="f" style="flex:1">누구의 생각?<input id="r-bestwho" value="${esc(f.bestWho || "")}" placeholder="예: 아들"></label>
+        </div>
+        <label class="f">칭찬 한 줄 (말하기 · 듣기 · 끝까지 생각한 과정)<input id="r-praise" value="${esc(f.praise || "")}" placeholder="예: 반대 의견에도 이유를 들어 답한 것"></label>
+        <label class="f">다음에 이어서 이야기할 질문<input id="r-next" value="${esc(f.next || "")}" placeholder="예: 전기가 없어도 남는 기술은 뭘까?"></label>
+      </div>
+      <h3 class="sec">3. 녹음 · 받아쓰기</h3>
+      <div class="card">
+        ${m ? `<div id="player"></div><button class="btn ghost small block" id="r-dl" style="margin:8px 0 12px">💾 ${m.kind === "video" ? "영상" : "녹음"} 파일로 저장 (${(m.blob.size / 1048576).toFixed(1)}MB)</button>` : `<p class="note" style="margin:0 0 10px">${t.restored ? "창을 닫아서 녹음 파일은 사라졌어요. 받아쓴 글은 남아 있어요." : "이번 수업은 녹음하지 않았어요."}</p>`}
+        <label class="f">${solo ? "AI와 나눈 대화 (AI 챗봇에서 복사해 붙여 넣기)" : "받아쓴 전체 글 (고쳐도 돼요)"}<textarea id="r-tx" style="min-height:160px" placeholder="${solo ? "AI 대화를 길게 눌러 전체 선택 → 복사 → 여기에 붙여 넣기" : "받아쓰기를 껐다면 비어 있어요"}">${esc(f.tx != null ? f.tx : fullText())}</textarea></label>
+        <button class="btn ghost small block" id="r-ai">🤖 이 글로 AI에게 결과지 정리 부탁하기 (복사)</button>
+        <label class="f" style="margin-top:12px">AI가 정리해 준 결과 (붙여 넣기 · 선택)<textarea id="r-memo">${esc(f.memo || "")}</textarea></label>
+      </div>
+      <button class="btn coral block" id="r-save">결과지 저장</button>
+      <button class="btn ghost block" id="r-drop" style="margin-top:10px">저장하지 않고 버리기</button></div>`);
+    const v = id => { const el = $view.querySelector(id); return el ? el.value.trim() : ""; };
+    const sel = g => { const b = $view.querySelector(`[data-g="${g}"] button.on`); return b ? b.dataset.v : ""; };
+    const collect = () => ({
+      people: v("#r-people"),
+      off: [...$view.querySelectorAll(".r-on")].filter(x => !x.checked).map(x => +x.dataset.i),
+      notes: [...$view.querySelectorAll(".r-notes")].map(x => x.value),
+      fun: sel("fun"), turn: sel("turn"), opp: sel("opp"),
+      follow: [...$view.querySelectorAll(".r-fol")].filter(x => x.checked).map(x => +x.dataset.i),
+      changed: v("#r-changed"), best: v("#r-best"), bestWho: v("#r-bestwho"), praise: v("#r-praise"), next: v("#r-next"),
+      tx: $view.querySelector("#r-tx").value, memo: v("#r-memo")
+    });
+    let dt;
+    const keep = () => { clearTimeout(dt); dt = setTimeout(() => { if (!document.getElementById("r-tx") || TS !== t) return; t.form = collect(); saveDraft(); }, 400); };
+    const $rf = $view.querySelector("#rform"); $rf.addEventListener("input", keep); $rf.addEventListener("change", keep);
+    on("[data-g] button", "click", e => { const b = e.currentTarget; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); keep(); });
+    on("#r-add", "click", () => {
+      const q = v("#r-addq"); if (!q) return toast("질문을 적어 주세요");
+      t.form = collect(); t.qs.push({ q, t: t.el, added: true }); saveDraft(); routes.tableend();
+    });
+    if (m) {
+      const url = URL.createObjectURL(m.blob), el = document.createElement(m.kind === "video" ? "video" : "audio");
+      el.controls = true; el.src = url; el.className = "media"; if (m.kind === "video") el.playsInline = true;
+      $view.querySelector("#player").appendChild(el);
+      on("#r-dl", "click", () => download(m.blob, `식탁수업_${new Date(t.started).toISOString().slice(0, 10)}.${extOf(m.mime)}`));
+    }
+    on("#r-ai", "click", async () => {
+      const tx = $view.querySelector("#r-tx").value.trim();
+      if (!tx) return toast("받아쓴 글이나 AI 대화가 비어 있어요");
+      const p = [
+        solo ? "아래는 내가 AI와 혼자 한 '식탁 수업' 대화야." : `아래는 우리 가족(${v("#r-people") || "가족"})이 한 '식탁 수업' 받아쓰기야. 음성 받아쓰기라 틀린 글자나 끊긴 말이 있을 수 있어.`,
+        "결과지로 정리해 줘: 질문별로 나온 의견(누가 말했는지 알 수 있으면 이름과 함께) / 서로 다른 의견·반대 의견 / 생각이 바뀐 순간 / 오늘 가장 좋았던 생각 한 줄 / 칭찬 한 줄(과정 칭찬) / 다음에 이어 볼 질문.",
+        "대화에 없는 말은 지어내지 말고, 알아듣기 어려운 부분은 [불분명]이라고 적어 줘.", "", tx
+      ].join("\n");
+      toast((await copy(p)) ? "복사했어요! AI 챗봇에 붙여 넣고, 정리된 글을 아래 칸에 붙여 넣으세요" : "복사가 안 됐어요");
+    });
+    on("#r-drop", "click", () => { if (!confirm("이 결과지와 녹음을 버릴까요? 되돌릴 수 없어요.")) return; TS = null; delete S.tableDraft; save(); go("home"); });
+    on("#r-save", "click", async e => {
+      const F = collect();
+      const qs = t.qs.map((x, i) => ({ q: x.q, notes: (F.notes[i] || "").trim(), on: !F.off.includes(i) })).filter(x => x.on).map(({ q, notes }) => ({ q, notes }));
+      if (!qs.length) return toast("이야기한 질문을 하나 이상 골라 주세요");
+      e.currentTarget.disabled = true;
+      const r = {
+        id: uid(), kid: k.id, at: t.started || Date.now(), src: "table",
+        problem: "🍽️ 식탁 수업: " + qs.map(x => x.q).join(" / "),
+        stuck: "", changed: F.changed, explained: false, praise: F.praise, memo: F.memo,
+        table: {
+          mode: t.mode, secs: t.el, people: F.people, qs, fun: F.fun, turn: F.turn, opp: F.opp,
+          follow: F.follow.map(i => T.follow[i]), best: F.best, bestWho: F.bestWho, next: F.next, transcript: F.tx,
+          ai: solo ? { role: AIROLE[tset().aiRole], power: AIPOW[tset().aiPower] } : null,
+          media: m ? { kind: m.kind, mime: m.mime, size: m.blob.size } : null
+        },
+        ver: "v5"
+      };
+      if (m) { try { await IDB.put(r.id, m.blob); } catch (err) { r.table.media.lost = true; toast("녹음 파일은 이 기기에 못 담았어요 — 먼저 '파일로 저장'을 눌러 주세요"); } }
+      S.records.unshift(r); delete S.tableDraft; save(); TS = null;
+      toast("결과지를 저장했어요"); go("rec/" + r.id);
+    });
+  };
+
+  // 결과지를 글로 (가족 단톡방에 붙여 넣기 좋게)
+  const tableText = r => {
+    const x = r.table, L = [`🍽️ 식탁 수업 결과지 — ${fmtDate(r.at)} (${mmss(x.secs || 0)})`];
+    if (x.people) L.push(`${x.mode === "solo" ? "나" : "함께한 사람"}: ${x.people}`);
+    if (x.ai) L.push(`AI 교육자: ${x.ai.role} · ${x.ai.power}`);
+    x.qs.forEach((q, i) => { L.push("", `${i + 1}. ${q.q}`); if (q.notes) L.push(q.notes); });
+    L.push("");
+    if (x.fun) L.push(`오늘 대화: ${x.fun}`);
+    if (r.changed) L.push(`생각이 바뀐 순간: ${r.changed}`);
+    if (x.best) L.push(`가장 좋았던 생각: ${x.best}${x.bestWho ? ` (${x.bestWho})` : ""}`);
+    if (r.praise) L.push(`칭찬: ${r.praise}`);
+    if (x.next) L.push(`다음 질문: ${x.next}`);
+    L.push("", "— 마인드 그로잉 튜터");
+    return L.join("\n");
   };
 
   // ---------- 스크린 시간표 ----------
@@ -519,7 +967,7 @@
       <p class="lead">가족 시험 의견을 모아요. 다 적으면 아래 '의견·기록 파일로 보내기'로 파일을 만들어 X PD에게 보내 주세요.</p>
       <div class="card">
         <div class="topics" id="fk">${kinds.map((x, i) => `<button data-k="${i}" ${i === 0 ? 'class="on"' : ""}>${x}</button>`).join("")}</div>
-        <label class="f">어느 화면에서? (선택)<select id="fs"><option>전체</option><option>홈</option><option>튜터와 문제 풀기</option><option>오늘의 문제</option><option>어른 모드</option><option>시연 대화</option><option>기록</option><option>식탁 질문</option><option>스크린 시간표</option><option>설치</option></select></label>
+        <label class="f">어느 화면에서? (선택)<select id="fs"><option>전체</option><option>홈</option><option>튜터와 문제 풀기</option><option>오늘의 문제</option><option>어른 모드</option><option>시연 대화</option><option>기록</option><option>식탁 수업</option><option>식탁 수업 결과지</option><option>스크린 시간표</option><option>설치</option></select></label>
         <label class="f">의견<textarea id="ft" placeholder="예: 오늘의 문제가 너무 쉬워요 / 글씨가 작아요"></textarea></label>
         <button class="btn coral block" id="fsave">의견 저장</button>
       </div>
@@ -531,7 +979,7 @@
       const text = $view.querySelector("#ft").value.trim();
       if (!text) return toast("의견을 적어 주세요");
       S.feedback = S.feedback || [];
-      S.feedback.push({ id: uid(), at: Date.now(), who: k.name, kind: kinds[fk], screen: $view.querySelector("#fs").value, text, ver: "v3" });
+      S.feedback.push({ id: uid(), at: Date.now(), who: k.name, kind: kinds[fk], screen: $view.querySelector("#fs").value, text, ver: "v5" });
       save(); toast("고마워요! 저장했어요"); render();
     });
     on("#fexp", "click", () => {
@@ -578,10 +1026,10 @@
       <div class="card"><h3>마인드 그로잉 튜터 — 가족 시험판</h3>
         <p>AI가 정답을 주는 대신, 질문으로 아이가 스스로 생각하게 돕는 튜터예요. 에이아이랩 영상 「1억 원 학교 vs 0원 우리 집」에서 만든 지침을 앱으로 옮기는 중이에요.</p>
         <p class="note">지금은 1단계 시험판이에요. 우리 가족이 먼저 써 보고, 다음 단계에서 앱 안 AI 대화와 로그인을 붙여요.</p></div>
-      <div class="card"><h3>지금 되는 것</h3><ul class="check-list"><li>학년별 오늘의 문제 (또는 직접 적기)</li><li>어른 모드: 부모 연습 · 생각 문제 · 배우는 어른</li><li>앱 의견 남기기</li><li>튜터 지침 + 문제를 한 번에 복사</li><li>시연 대화 다시 보기</li><li>막힌 곳 기록 · 모아 보기 · 내보내기</li><li>식탁 질문 15분, 스크린 시간표</li><li>안드로이드 · 아이폰 · PC 설치</li></ul></div>
+      <div class="card"><h3>지금 되는 것</h3><ul class="check-list"><li>학년별 오늘의 문제 (또는 직접 적기)</li><li>어른 모드: 부모 연습 · 생각 문제 · 배우는 어른</li><li>앱 의견 남기기</li><li>튜터 지침 + 문제를 한 번에 복사</li><li>시연 대화 다시 보기</li><li>막힌 곳 기록 · 모아 보기 · 내보내기</li><li>식탁 수업 15분: 함께 하기(녹음·영상·자동 받아쓰기 → 끝나면 바로 결과지 설문) · 혼자 하기(AI가 반대편에 서는 교육자)</li><li>스크린 시간표</li><li>안드로이드 · 아이폰 · PC 설치</li></ul></div>
       <div class="card"><h3>다음 단계</h3><ul class="steps"><li>앱 안에서 바로 AI 튜터와 대화</li><li>대화 끝 기록 카드를 AI가 자동으로</li><li>부모 구글 로그인, 폰·PC 같은 기록</li></ul></div>
-      <div class="card"><h3>개인정보</h3><p class="note" style="margin:0">아이 실명·사진·학교는 받지 않아요. 별명과 학년만 이 기기 브라우저에 저장되고, 어디로도 보내지 않아요.</p></div>
-      <p class="note">버전 v4 · 2026-11-28</p>`);
+      <div class="card"><h3>개인정보</h3><p class="note" style="margin:0">아이 실명·사진·학교는 받지 않아요. 별명·학년·기록은 이 기기 브라우저에만 저장돼요. 식탁 수업의 녹음·영상 파일도 이 기기 안에만 있어요. 단, 자동 받아쓰기를 켜면 말소리가 브라우저 회사(구글·애플)의 음성 인식 서버로 가서 글로 바뀌어요 — 싫으면 설정에서 끄면 돼요.</p></div>
+      <p class="note">버전 v5 · 2026-11-29</p>`);
   };
 
   // ---------- 서비스 워커 (오프라인 · 설치) ----------
