@@ -9,7 +9,7 @@
   const $view = M.$view;
   const SRc = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = window.speechSynthesis;
-  const ESET_DEF = { tutor: "mia", ko: true, slow: false, cam: true, rec: "off", compare: true, asr: "whisper" };
+  const ESET_DEF = { tutor: "mia", ko: true, slow: false, cam: true, rec: "off", compare: true, asr: "whisper", micRaw: true };
   const eset = () => Object.assign({}, ESET_DEF, S.engSet || {});
   const setE = (k, v) => { S.engSet = Object.assign(eset(), { [k]: v }); save(); };
   const tutorOf = id => E.tutors.find(t => t.id === id) || E.tutors[0];
@@ -233,7 +233,10 @@
     const live = C && C.stream && C.stream.getAudioTracks().find(x => x.readyState === "live");
     if (live) st = new MediaStream([live.clone()]);
     else {
-      try { st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+      // v11 (2026-11-30 페인터 "이어폰 쓰면 잘 되고 없으면 인식이 떨어져요"): 녹음하는 동안 튜터 소리는 꺼져 있으니 에코 제거가 필요 없음.
+      // 이어폰 없이 폰 스피커 모드면 에코·잡음 제거가 '통화 모드'로 목소리 앞부분·작은 소리를 깎아 Whisper 가 틀림 → 기본은 원음(크기 맞추기만).
+      const raw = eset().micRaw !== false;
+      try { st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: !raw, noiseSuppression: !raw, autoGainControl: true, channelCount: 1 } }); }
       catch (e) { return { err: "not-allowed" }; }
     }
     if (ac && ac.state !== "running") { try { await ac.resume(); } catch (e) { /* 무시 */ } }
@@ -427,7 +430,10 @@
         <p class="note" style="margin:10px 0 8px">버튼을 누르고 영어로 한 문장 말해 보세요. 예: <b>Nice to meet you.</b> 막대가 움직이면 마이크는 잘 들어오는 거예요.</p>
         <button class="mic" id="mt-go"><span>🎤</span>눌러서 시험하기</button>
         <div class="mt-bar"><i id="mt-lv"></i></div>
-        <div id="mt-out" class="note" style="margin:8px 0 0"></div></details>
+        <div id="mt-out" class="note" style="margin:8px 0 0"></div>
+        <p class="note" style="margin:10px 0 6px">마이크 소리</p>
+        <div class="topics" data-g="micRaw">${[["1", "🎙 원음 (추천)"], ["0", "🔇 잡음 줄이기"]].map(([v, l]) => `<button data-v="${v}" class="${(set.micRaw !== false ? "1" : "0") === v ? "on" : ""}">${l}</button>`).join("")}</div>
+        <p class="note" style="margin:-4px 0 0">이어폰 없이 할 때는 폰을 입에서 <b>한 뼘(20cm)</b> 거리에 두고, 폰 <b>아래쪽(마이크 구멍)</b>을 향해 말해 주세요. 주변이 시끄러울 때만 '잡음 줄이기'를 써 보세요.</p></details>
       <details class="card more"><summary>🎤 마이크 허용 창이 매번 뜨면</summary>
         <ul class="steps" style="margin-top:10px">
           <li><b>안드로이드 (Chrome)</b>: 허용 창에서 '이번만 허용' 말고 <b>'방문할 때마다 허용'</b>(또는 '허용')을 눌러 주세요. 이미 '이번만'을 골랐다면 주소창 왼쪽 아이콘 → <b>권한</b> → 마이크·카메라를 '허용'으로.</li>
@@ -469,6 +475,7 @@
       out.innerHTML = `${meter}<br>${heard}<br><audio controls src="${url}" style="width:100%;margin-top:6px"></audio>
         <span style="display:block;margin-top:6px">💡 PC는 Windows 설정 → 시스템 → 소리 → <b>입력</b>에서 쓰는 마이크를 고르고, 주소창 왼쪽 자물쇠 → 사이트 설정 → 마이크에서도 같은 마이크를 골라 주세요.</span>`;
     });
+    on("[data-g=micRaw] button", "click", e => { const b = e.currentTarget; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); setE("micRaw", b.dataset.v === "1"); });
     on("[data-g=asr] button", "click", e => { const b = e.currentTarget; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); setE("asr", b.dataset.v); });
     on("[data-g=rec] button", "click", e => { const b = e.currentTarget; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); setE("rec", b.dataset.v); });
   };
@@ -573,6 +580,7 @@
         b.classList.add("on"); b.innerHTML = W ? "<span>⏺</span>말해 보세요 — 다 말하면 저절로 멈춰요" : "<span>👂</span>듣고 있어요… 다 말했으면 한 번 더 누르세요";
         stopVoice();
         act("nod");
+        if (W) { C.recStop = () => {}; await sleep(350); if (!C || !C.alive) return; C.recStop = null; } // 튜터 목소리 울림이 사라진 뒤 듣기 (스피커일 때)
         const good = kind === "repeat" ? (txt => scoreWords(target, txt).score >= 100) : (txt => accepts(s, txt) && words(txt).length >= 2);
         const r = W
           ? await listenWhisper({
@@ -585,7 +593,7 @@
         if (!C || !C.alive) return;
         item.tries++;
         const alts = r.alts || [];
-        const again = async () => { if (C && C.alive && item.auto < 2) { item.auto++; await sleep(250); startListen(); } };
+        const again = async () => { if (C && C.alive && item.auto < 2) { item.auto++; await sleep(500); startListen(); } };
         if (!alts.length) {
           const hard = { "not-allowed": "마이크 권한이 필요해요 — 주소창의 마이크 허용을 확인해 주세요", "service-not-allowed": "이 브라우저에서는 음성 인식이 막혀 있어요", "network": "음성 인식은 인터넷이 필요해요", "audio-capture": "마이크를 찾을 수 없어요", "asr": "음성 인식 모델을 못 받았어요 — 인터넷을 확인하고 다시 눌러 주세요. 설정에서 '빠르게'로 바꿔도 돼요." }[r.err];
           if (hard) return draw(null, "", blob, hard);
