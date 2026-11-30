@@ -1,6 +1,6 @@
 // 마인드 그로잉 튜터 서비스 워커 — 고칠 때마다 VER 을 올림
-const VER = "mind-growing-v9";
-const FILES = ["./", "index.html", "style.css?v=9", "data.js?v=5", "bank.js?v=3", "adult.js?v=3", "app.js?v=6", "english-data.js?v=8", "english.js?v=9", "manifest.webmanifest",
+const VER = "mind-growing-v10";
+const FILES = ["./", "index.html", "style.css?v=10", "data.js?v=5", "bank.js?v=3", "adult.js?v=3", "app.js?v=6", "english-data.js?v=8", "english.js?v=10", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VER).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
