@@ -7,7 +7,7 @@ window.ENGLISH = {
     { id: "mirae", name: "이미래", en: "Mirae", color: "#7b1fa2", tag: "텍사스 UT 학생 · 또래 선생님", hello: "Hey! I'm Mirae. Let's have fun with English!", gender: "f", accent: "en-US", pitch: 1.15, rate: 1.0, files: "face" },
     { id: "areum", video: true, name: "조아름", en: "Areum", color: "#ff7a59", tag: "퓨어데이 주인공 · 한국어로 친절하게", hello: "Hello! I'm Areum. Don't worry, we'll go slowly.", gender: "f", accent: "en-US", pitch: 1.05, rate: 0.9, files: "face" },
     { id: "michael", video: true, name: "마이클 하트", en: "Michael", color: "#1565c0", tag: "미국 봅슬레이 국가대표 · 활발한 코치", hello: "What's up! I'm Michael. Ready? Let's go!", gender: "m", accent: "en-US", pitch: 0.95, rate: 1.0, files: "face" },
-    { id: "ollet", name: "올렛", en: "Ollet", color: "#00897b", tag: "전 K-POP 아이돌 · 따뜻한 힐러", hello: "Hi there, I'm Ollet. Take your time, I'm listening.", gender: "f", accent: "en-US", pitch: 1.1, rate: 0.92, files: "face" },
+    { id: "ollet", video: true, name: "올렛", en: "Ollet", color: "#00897b", tag: "전 K-POP 아이돌 · 따뜻한 힐러", hello: "Hi there, I'm Ollet. Take your time, I'm listening.", gender: "f", accent: "en-US", pitch: 1.1, rate: 0.92, files: "face" },
     { id: "lena", video: true, name: "레나 바그너", en: "Lena", color: "#5d4037", tag: "독일 첼리스트 · 루미엘", hello: "Hello, I'm Lena. Nice to meet you!", gender: "f", accent: "en-GB", pitch: 1.0, rate: 0.93, files: "face" },
     { id: "caitlin", video: true, name: "캐털린", en: "Cataline", color: "#2e7d32", tag: "LA 간호학생 · 미국 대표팀 의무", hello: "Hi, I'm Cataline. Let's warm up your English!", gender: "f", accent: "en-US", pitch: 1.0, rate: 0.97, files: "face" }
   ],
