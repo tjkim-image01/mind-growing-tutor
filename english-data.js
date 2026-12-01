@@ -97,7 +97,7 @@ window.ENGLISH = {
 // 튜터 그림·영상 경로 채우기 — "face" = 얼굴 그림만, 영상이 생기면 { idle, talk, nod, praise } 를 더함
 window.ENGLISH.tutors.forEach(t => {
   const base = `media/tutors/${t.id}/`;
-  const f = t.files === "face" ? { face: base + "face.jpg" } : (t.files || {});
+  const f = t.files === "face" ? { face: base + "face.jpg?v=15" } : (t.files || {});
   if (t.video) { ["idle", "talk", "nod", "praise"].forEach(k => { f[k] = base + k + ".mp4"; }); f.poster = base + "poster.jpg"; }
   t.files = f;
 });
