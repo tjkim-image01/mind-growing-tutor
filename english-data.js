@@ -4,7 +4,7 @@ window.ENGLISH = {
   // voice: 음성 합성에서 먼저 찾을 목소리 이름(앞부분 일치), pitch·rate 로 캐릭터마다 다르게
   tutors: [
     { id: "mia", video: true, name: "김미아", en: "Mia", color: "#c2185b", tag: "미국 시민 · 무역회사 대표", hello: "Hi, I'm Mia. Shall we talk like friends today?", gender: "f", accent: "en-US", pitch: 1.0, rate: 0.95, files: "face" },
-    { id: "mirae", name: "이미래", en: "Mirae", color: "#7b1fa2", tag: "텍사스 UT 학생 · 또래 선생님", hello: "Hey! I'm Mirae. Let's have fun with English!", gender: "f", accent: "en-US", pitch: 1.15, rate: 1.0, files: "face" },
+    { id: "mirae", video: true, name: "이미래", en: "Mirae", color: "#7b1fa2", tag: "텍사스 UT 학생 · 또래 선생님", hello: "Hey! I'm Mirae. Let's have fun with English!", gender: "f", accent: "en-US", pitch: 1.15, rate: 1.0, files: "face" },
     { id: "areum", video: true, name: "조아름", en: "Areum", color: "#ff7a59", tag: "퓨어데이 주인공 · 한국어로 친절하게", hello: "Hello! I'm Areum. Don't worry, we'll go slowly.", gender: "f", accent: "en-US", pitch: 1.05, rate: 0.9, files: "face" },
     { id: "michael", video: true, name: "마이클 하트", en: "Michael", color: "#1565c0", tag: "미국 봅슬레이 국가대표 · 활발한 코치", hello: "What's up! I'm Michael. Ready? Let's go!", gender: "m", accent: "en-US", pitch: 0.95, rate: 1.0, files: "face" },
     { id: "ollet", video: true, name: "올렛", en: "Ollet", color: "#00897b", tag: "전 K-POP 아이돌 · 따뜻한 힐러", hello: "Hi there, I'm Ollet. Take your time, I'm listening.", gender: "f", accent: "en-US", pitch: 1.1, rate: 0.92, files: "face" },
