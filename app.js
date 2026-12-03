@@ -46,11 +46,41 @@
   const routes = {};
   function go(name) { location.hash = name; }
   let leaveFn = null;
+
+  // ---------- 나눠 불러오기 (v16) ----------
+  // 카테고리 코드는 처음 들어갈 때만 받아요. 카테고리가 늘어도 첫 화면 속도는 그대로.
+  // 새 카테고리 = PACKS 에 파일 목록 + ROUTE_PACK 에 그 카테고리의 길 이름을 적으면 끝.
+  const PACKS = {
+    english: ["english-data.js?v=15", "english.js?v=11"],
+  };
+  const ROUTE_PACK = { english: "english", call: "english" };
+  const packP = {};
+  function need(pack) {
+    if (!packP[pack]) {
+      packP[pack] = PACKS[pack].reduce((p, src) => p.then(() => new Promise((ok, no) => {
+        const s = document.createElement("script");
+        s.src = src; s.onload = ok;
+        s.onerror = () => { s.remove(); no(new Error(src)); };
+        document.body.appendChild(s);
+      })), Promise.resolve()).catch(e => { delete packP[pack]; throw e; });
+    }
+    return packP[pack];
+  }
+  function loadThen(pack) {
+    h(`<div class="empty">불러오는 중이에요…</div>`);
+    need(pack).then(render).catch(() => {
+      h(`<div class="empty">불러오지 못했어요. 인터넷 연결을 확인해 주세요.<br><br><button class="btn coral" id="retry">다시 시도</button></div>`);
+      on("#retry", "click", () => loadThen(pack));
+    });
+  }
+
   function render() {
     if (leaveFn) { const f = leaveFn; leaveFn = null; try { f(); } catch (e) { /* 무시 */ } }
     const name = (location.hash || "#home").slice(1).split("/")[0];
     const arg = (location.hash || "").split("/")[1];
     if (!kid() && name !== "kid" && name !== "install") return routes.kid();
+    const pack = ROUTE_PACK[name];
+    if (pack && !routes[name]) return loadThen(pack);
     (routes[name] || routes.home)(arg);
   }
   window.addEventListener("hashchange", render);
@@ -87,17 +117,19 @@
     top("마인드 그로잉 튜터", false);
     const n = S.records.filter(r => r.kid === k.id).length;
     h(`
-      <div class="intro">🌱 <b>마인드 그로잉 튜터</b>는 정답 대신 질문으로 생각을 키워요. 오늘의 문제를 풀고, 어디서 막혔는지 남겨 보세요.</div>
+      <div class="intro">🌱 <b>마인드 그로잉 튜터</b>는 정답 대신 질문으로 생각을 키워요. 생각 키우기 · 영어 · 수학 · 토플을 한곳에서 해요.</div>
       ${TS && TS.started ? `<button class="tile wide live-banner" data-go="${TS.ended ? "tableend" : "table"}"><span class="ic">${TS.ended ? "📝" : "🔴"}</span><div><b>${TS.ended ? "식탁 수업 결과지를 마저 써 주세요" : "식탁 수업 진행 중"}</b><br><span>${TS.ended ? "눌러서 결과지 이어 쓰기" : "눌러서 수업으로 돌아가기"}</span></div></button>` : ""}
-      <div class="hello"><h2>${esc(k.name)}, 오늘은 어떤 생각을 해 볼까?</h2><p>${esc(k.grade)} · 기록 ${n}개 · <a href="#kid">사람 바꾸기</a></p></div>
+      <div class="hello"><h2>${esc(k.name)}, 오늘은 무엇을 해 볼까?</h2><p>${esc(k.grade)} · 기록 ${n}개 · <a href="#kid">사람 바꾸기</a></p></div>
+      <h3 class="cat-h">배우기</h3>
       <div class="menu">
-        ${k.grade === "어른"
-          ? `<button class="tile wide main" data-go="tutor"><span class="ic">🌱</span><div><b>어른 모드</b><br><span>👪 부모 연습 · 💭 생각 문제 · 📚 배우는 어른</span></div></button>`
-          : `<button class="tile wide main" data-go="tutor"><span class="ic">💬</span><div><b>튜터와 문제 풀기</b><br><span>📅 오늘의 문제가 기다려요 · 직접 적어도 돼요</span></div></button>`}
-        <button class="tile" data-go="demo"><span class="ic">🍎</span><b>시연 대화 보기</b><span>영상 속 사과·배 문제 대화</span></button>
-        <button class="tile" data-go="records"><span class="ic">📒</span><b>기록</b><span>어디서 막혔는지 모아 보기</span></button>
+        <button class="tile wide main" data-go="think"><span class="ic">🌱</span><div><b>생각 키우기</b><br><span>${k.grade === "어른" ? "어른 모드" : "튜터와 문제 풀기"} · 시연 대화 · 식탁 수업 15분</span></div></button>
         <button class="tile wide main eng" data-go="english"><span class="ic">🎥</span><div><b>영어 화상 수업</b><br><span>퓨어데이 튜터와 화상으로 · 따라 말하면 발음 채점 · 녹음·녹화</span></div></button>
-        <button class="tile" data-go="table"><span class="ic">🍽️</span><b>식탁 수업 15분</b><span>함께 · 혼자(AI가 반대편) · 녹음 · 결과지</span></button>
+        <button class="tile wide soon" data-go="math"><span class="ic">➗</span><div><b>수학</b> <span class="tag">준비 중</span><br><span>중3 시범부터 · 개념 → 문제 → 막힌 곳 기록</span></div></button>
+        <button class="tile wide soon" data-go="toefl"><span class="ic">📝</span><div><b>새 토플 (2026 형식)</b> <span class="tag">준비 중</span><br><span>과제 12개 연습 · 1–6 밴드 모의고사</span></div></button>
+      </div>
+      <h3 class="cat-h">기록 · 도구</h3>
+      <div class="menu">
+        <button class="tile" data-go="records"><span class="ic">📒</span><b>기록</b><span>어디서 막혔는지 모아 보기</span></button>
         <button class="tile" data-go="sched"><span class="ic">🗓️</span><b>스크린 시간표</b><span>하루 3칸, 그림으로 저장</span></button>
         <button class="tile" data-go="install"><span class="ic">📲</span><b>폰에 설치하기</b><span>안드로이드 · 아이폰 · PC</span></button>
         <button class="tile" data-go="about"><span class="ic">ℹ️</span><b>이 앱은?</b><span>시험판 안내</span></button>
@@ -105,6 +137,39 @@
       </div>`);
     on("[data-go]", "click", e => go(e.currentTarget.dataset.go));
   };
+
+  // ---------- 카테고리: 생각 키우기 ----------
+  routes.think = () => {
+    const k = kid();
+    top("생각 키우기", true);
+    h(`
+      <div class="intro">🌱 정답 대신 질문으로 생각을 키워요. 오늘의 문제를 풀고, 어디서 막혔는지 남겨 보세요.</div>
+      <div class="menu">
+        ${k.grade === "어른"
+          ? `<button class="tile wide main" data-go="tutor"><span class="ic">🌱</span><div><b>어른 모드</b><br><span>👪 부모 연습 · 💭 생각 문제 · 📚 배우는 어른</span></div></button>`
+          : `<button class="tile wide main" data-go="tutor"><span class="ic">💬</span><div><b>튜터와 문제 풀기</b><br><span>📅 오늘의 문제가 기다려요 · 직접 적어도 돼요</span></div></button>`}
+        <button class="tile" data-go="demo"><span class="ic">🍎</span><b>시연 대화 보기</b><span>영상 속 사과·배 문제 대화</span></button>
+        <button class="tile" data-go="table"><span class="ic">🍽️</span><b>식탁 수업 15분</b><span>함께 · 혼자(AI가 반대편) · 녹음 · 결과지</span></button>
+        <button class="tile wide" data-go="records"><span class="ic">📒</span><div><b>기록</b><br><span>어디서 막혔는지 모아 보기</span></div></button>
+      </div>`);
+    on("[data-go]", "click", e => go(e.currentTarget.dataset.go));
+  };
+
+  // ---------- 준비 중 카테고리 (수학 · 토플) ----------
+  const SOON = {
+    math: { title: "수학", ic: "➗", lines: ["중3 한 학기 시범부터 만들고 있어요.", "개념 설명 → 계산 문제(끝없이 새로 나와요) → 응용 문제 → 어디서 막혔는지 기록.", "가족 시험 뒤에 학년을 넓혀 가요 (학년마다 그 학년이 배우는 교육과정 기준)."] },
+    toefl: { title: "새 토플 (2026 형식)", ic: "📝", lines: ["2026년 1월 21일부터 바뀐 새 토플에 맞춰 만들어요.", "읽기·듣기·쓰기·말하기 과제 12개를 하나씩 연습하고, 1–6 밴드 점수로 모의고사를 봐요.", "쓰기·말하기 AI 채점이 필요해서, 2단계(AI 연결)가 붙은 뒤에 열려요."] },
+  };
+  Object.keys(SOON).forEach(id => {
+    routes[id] = () => {
+      const c = SOON[id];
+      top(c.title, true);
+      h(`<div class="hello"><h2>${c.ic} ${esc(c.title)} — 준비 중</h2></div>
+        <div class="card">${c.lines.map(l => `<p>${esc(l)}</p>`).join("")}</div>
+        <button class="btn ghost block" data-go="feedback">💌 이 과목에 바라는 것 남기기</button>`);
+      on("[data-go]", "click", e => go(e.currentTarget.dataset.go));
+    };
+  });
 
   // ---------- 시연 대화 (롱폼 D03 실제 대화) ----------
   routes.demo = () => {
@@ -410,7 +475,10 @@
     if (!r) return go("records");
     const row = (t, v) => v ? `<dl class="kv"><dt>${t}</dt><dd>${esc(v)}</dd></dl>` : "";
     if (r.src === "table" && r.table) return recTable(r, row);
-    if (r.src === "english" && r.eng && window.MGE) return window.MGE.recView(r, row);
+    if (r.src === "english" && r.eng) {
+      if (!window.MGE) return loadThen("english"); // 영어 기록은 영어 화면 코드를 받은 뒤에 그림
+      return window.MGE.recView(r, row);
+    }
     h(`
       <div class="card">
         <div class="note">${fmtDate(r.at)}</div>
@@ -876,7 +944,7 @@
           ai: solo ? { role: AIROLE[tset().aiRole], power: AIPOW[tset().aiPower] } : null,
           media: m ? { kind: m.kind, mime: m.mime, size: m.blob.size } : null
         },
-        ver: "v5"
+        ver: "v16"
       };
       if (m) { try { await IDB.put(r.id, m.blob); } catch (err) { r.table.media.lost = true; toast("녹음 파일은 이 기기에 못 담았어요 — 먼저 '파일로 저장'을 눌러 주세요"); } }
       S.records.unshift(r); delete S.tableDraft; save(); TS = null;
@@ -971,7 +1039,7 @@
       <p class="lead">가족 시험 의견을 모아요. 다 적으면 아래 '의견·기록 파일로 보내기'로 파일을 만들어 X PD에게 보내 주세요.</p>
       <div class="card">
         <div class="topics" id="fk">${kinds.map((x, i) => `<button data-k="${i}" ${i === 0 ? 'class="on"' : ""}>${x}</button>`).join("")}</div>
-        <label class="f">어느 화면에서? (선택)<select id="fs"><option>전체</option><option>홈</option><option>튜터와 문제 풀기</option><option>오늘의 문제</option><option>어른 모드</option><option>시연 대화</option><option>기록</option><option>식탁 수업</option><option>식탁 수업 결과지</option><option>스크린 시간표</option><option>설치</option></select></label>
+        <label class="f">어느 화면에서? (선택)<select id="fs"><option>전체</option><option>홈</option><option>튜터와 문제 풀기</option><option>오늘의 문제</option><option>어른 모드</option><option>시연 대화</option><option>기록</option><option>식탁 수업</option><option>식탁 수업 결과지</option><option>스크린 시간표</option><option>설치</option><option>영어 화상 수업</option><option>수학</option><option>새 토플</option></select></label>
         <label class="f">의견<textarea id="ft" placeholder="예: 오늘의 문제가 너무 쉬워요 / 글씨가 작아요"></textarea></label>
         <button class="btn coral block" id="fsave">의견 저장</button>
       </div>
@@ -983,7 +1051,7 @@
       const text = $view.querySelector("#ft").value.trim();
       if (!text) return toast("의견을 적어 주세요");
       S.feedback = S.feedback || [];
-      S.feedback.push({ id: uid(), at: Date.now(), who: k.name, kind: kinds[fk], screen: $view.querySelector("#fs").value, text, ver: "v5" });
+      S.feedback.push({ id: uid(), at: Date.now(), who: k.name, kind: kinds[fk], screen: $view.querySelector("#fs").value, text, ver: "v16" });
       save(); toast("고마워요! 저장했어요"); render();
     });
     on("#fexp", "click", () => {

@@ -277,3 +277,8 @@ video.media { background: #000; }
 /* v10 마이크 시험 */
 .mt-bar { height: 10px; border-radius: 99px; background: rgba(0,0,0,.08); margin-top: 10px; overflow: hidden; }
 .mt-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #3bb273, #ffb020, #e5484d); transition: width .06s linear; }
+
+/* v16 카테고리 홈 */
+.cat-h { font-size: 14px; color: var(--muted); margin: 18px 2px 8px; font-weight: 600; letter-spacing: .2px; }
+.tile.soon { background: #fff; border-style: dashed; }
+.tile.soon .tag { font-size: 11.5px; padding: 2px 8px; vertical-align: 2px; color: var(--navy); }
