@@ -51,7 +51,7 @@
   // 카테고리 코드는 처음 들어갈 때만 받아요. 카테고리가 늘어도 첫 화면 속도는 그대로.
   // 새 카테고리 = PACKS 에 파일 목록 + ROUTE_PACK 에 그 카테고리의 길 이름을 적으면 끝.
   const PACKS = {
-    english: ["english-data.js?v=15", "english.js?v=11"],
+    english: ["english-data.js?v=16", "english.js?v=12"],
     math: ["math.js?v=4"],
   };
   const ROUTE_PACK = { english: "english", call: "english", math: "math", mu: "math", mk: "math", mq: "math", mathp: "math", mprint: "math" };

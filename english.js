@@ -136,27 +136,58 @@
   }
 
   // ---------- 듣기 (영어 음성 인식) ----------
-  function listen(onInterim, good) {
+  // v21: 전엔 한 번 듣고(continuous=false) 7초면 끝 → 생각하다 늦게 말하면 브라우저가 'no-speech'로 끝내 "다시 말해" 가 됨.
+  //   이제 말을 시작하기 전엔 opt.wait 까지 브라우저가 끝내도 다시 켜서 기다리고, 말한 뒤엔 opt.pause 동안 조용하면 끝.
+  //   PC 는 이어 듣기(continuous) 로 중간에 쉬어도 한 문장으로 모음. 안드로이드 Chrome 은 이어 듣기에서 글자가 겹쳐 나와서
+  //   한 번 듣기를 쓰되, 말한 뒤 끝나면 그때까지 들은 말을 앞에 붙여 다시 켬.
+  function listen(onInterim, good, opt) {
+    opt = opt || {};
+    const WAIT = opt.wait || 12000, PAUSE = opt.pause || 2000;
     return new Promise(res => {
       if (!SRc) return res({ err: "nosr" });
-      const sr = new SRc();
-      sr.lang = "en-US"; sr.continuous = false; sr.interimResults = true; sr.maxAlternatives = 5;
-      let alts = [], err = "", last = "", stopT = null;
-      const stop = () => { try { sr.stop(); } catch (x) { /* 무시 */ } };
-      sr.onresult = e => {
-        const r = e.results[e.results.length - 1];
-        if (r.isFinal) { alts = Array.from(r).map(a => a.transcript); stop(); }
-        else {
-          last = Array.from(e.results).map(x => x[0].transcript).join(" ").trim();
-          if (onInterim) onInterim(last);
-          if (good && good(last)) stop(); // 이미 맞게 말했으면 기다리지 않음
-        }
+      const t0 = Date.now();
+      let done = false, sr = null, err = "", prevText = "", cur = "", alts = [], endT = null, heardAt = 0, userStop = false;
+      const text = () => (prevText + " " + cur).replace(/\s+/g, " ").trim();
+      const finish = () => {
+        if (done) return; done = true;
+        clearTimeout(endT); clearTimeout(waitT); if (C) C.sr = null;
+        try { sr && sr.abort(); } catch (x) { /* 무시 */ }
+        const all = text();
+        const out = all ? [all].concat(alts.filter(a => a && a !== all && !prevText).slice(0, 4)) : [];
+        res({ alts: out, err: out.length ? "" : err || "no-speech", silent: !all && (!err || err === "no-speech" || err === "aborted") });
       };
-      sr.onerror = e => { err = e.error; };
-      sr.onend = () => { clearTimeout(stopT); if (C) C.sr = null; if (!alts.length && last) alts = [last]; res({ alts, err: alts.length ? "" : err }); };
-      if (C) C.sr = sr;
-      try { sr.start(); } catch (x) { res({ err: "start" }); }
-      stopT = setTimeout(stop, 7000);
+      const armEnd = () => { clearTimeout(endT); endT = setTimeout(finish, PAUSE); };
+      const waitT = setTimeout(() => { if (!heardAt) finish(); }, WAIT);
+      const start = () => {
+        if (done) return;
+        sr = new SRc();
+        sr.lang = "en-US"; sr.continuous = !MOBILE; sr.interimResults = true; sr.maxAlternatives = 5;
+        cur = "";
+        // 밖에서 '멈춤'(마이크 버튼 다시 누름) = 지금까지 들은 말로 바로 끝
+        const me = { stop: () => { userStop = true; finish(); }, abort: () => { userStop = true; finish(); } };
+        if (C) C.sr = me;
+        sr.onresult = e => {
+          heardAt = Date.now();
+          cur = Array.from(e.results).map(x => x[0].transcript).join(" ").trim();
+          const last = e.results[e.results.length - 1];
+          if (last.isFinal) alts = Array.from(last).map(a => (prevText + " " + a.transcript).trim());
+          if (onInterim) onInterim(text());
+          if (good && good(text())) return finish(); // 이미 맞게 말했으면 기다리지 않음
+          armEnd();
+        };
+        sr.onerror = e => { err = e.error; };
+        sr.onend = () => {
+          if (done || userStop || !C || !C.alive) return finish();
+          if (["not-allowed", "service-not-allowed", "network", "audio-capture"].includes(err)) return finish();
+          // 브라우저가 스스로 끝냄: 아직 말 전이면 기다리는 시간 안에서 다시 켬, 말한 뒤면 이어서 듣기
+          if (!heardAt && Date.now() - t0 >= WAIT) return finish();
+          prevText = text(); cur = ""; err = "";
+          if (Date.now() - t0 > 30000) return finish();
+          try { start(); } catch (x) { finish(); }
+        };
+        try { sr.start(); } catch (x) { err = "start"; finish(); }
+      };
+      start();
     });
   }
 
@@ -225,9 +256,13 @@
     for (let j = s0; j < s1; j++) out[pad + j - s0] = Math.max(-1, Math.min(1, pcm[j] * gain));
     return { pcm: out, peak, loud, voiced: fr.filter(x => x > th).length * 0.02 };
   }
-  // 말을 시작했다가 1.2초 조용하면 저절로 멈춤 (최대 10초). 한 번 더 누르면 바로 멈춤.
+  // 말을 시작했다가 pause(기본 2초) 조용하면 저절로 멈춤 (말 시작 뒤 최대 20초). 한 번 더 누르면 바로 멈춤.
+  // v21 (2026-12-04 페인터 "답변이 조금 느려지면 오류, 다시 리피트 하라고 해요"): 전엔 말 시작 전 7초 · 말 사이 1.2초만 기다려
+  //   생각하며 천천히 말하면 중간에 잘리거나 '못 들었다'가 됨 → 시작 전 maxQuiet(따라 12초 · 대답 15~20초), 말 사이 2~2.6초,
+  //   "음…"처럼 말을 막 시작했을 땐(소리 0.8초 미만) 더 길게 기다림. 기침 한 번(0.2초 미만)은 '말 시작'으로 안 침.
   // 수업 녹음·카메라로 이미 마이크를 잡고 있으면 그 마이크를 같이 씀 (폰은 마이크를 두 번 잡으면 한쪽이 무음)
-  async function recordUtterance(onLevel, maxQuiet) {
+  async function recordUtterance(onLevel, maxQuiet, pause) {
+    pause = pause || 2000;
     const ac = getAC();
     let st;
     const live = C && C.stream && C.stream.getAudioTracks().find(x => x.readyState === "live");
@@ -245,7 +280,7 @@
     const mime = pickMime("audio"), r = new MediaRecorder(st, mime ? { mimeType: mime } : undefined), ch = [];
     r.ondataavailable = e => { if (e.data && e.data.size) ch.push(e.data); };
     return new Promise(res => {
-      let spoke = false, lastLoud = 0, floor = Infinity, tick = null, alive = false;
+      let spoke = false, lastLoud = 0, floor = Infinity, tick = null, alive = false, voicedMs = 0, prev = 0, firstLoud = 0;
       const t0 = performance.now();
       const stop = () => { if (r.state !== "inactive") r.stop(); };
       if (C) C.recStop = stop; else mtStop = stop; // 수업 밖(마이크 시험)은 mtStop 으로 멈춤
@@ -257,8 +292,8 @@
       };
       r.start();
       tick = setInterval(() => {
-        const now = performance.now();
-        if (!an || ac.state !== "running") { if (now - t0 > (maxQuiet || 6000)) stop(); return; } // 소리 크기를 못 재면 시간으로만 멈춤
+        const now = performance.now(), dt = prev ? now - prev : 60; prev = now;
+        if (!an || ac.state !== "running") { if (now - t0 > Math.max(10000, maxQuiet || 10000)) stop(); return; } // 소리 크기를 못 재면 시간으로만 멈춤
         an.getFloatTimeDomainData(data);
         let sum = 0; for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
         const rms = Math.sqrt(sum / data.length);
@@ -267,9 +302,10 @@
         // 조용한 바탕 소리의 3배 (작은 목소리도 잡도록 0.006~0.03 사이)
         const th = Math.min(0.03, Math.max(0.006, (isFinite(floor) ? floor : 0) * 3));
         if (onLevel) onLevel(Math.min(1, rms / (th * 4)), spoke);
-        if (rms > th) { spoke = true; lastLoud = now; }
-        if (spoke && now - lastLoud > 1200) stop();
-        if (now - t0 > (spoke ? 10000 : (maxQuiet || 7000))) stop();
+        if (rms > th) { voicedMs += dt; lastLoud = now; if (!firstLoud) firstLoud = now; if (voicedMs >= 200) spoke = true; }
+        const gap = voicedMs < 800 ? pause * 1.5 : pause; // 막 말을 꺼냈을 땐(음…) 더 기다림
+        if (spoke && now - lastLoud > gap) stop();
+        if (spoke ? now - firstLoud > 20000 : now - t0 > (maxQuiet || 12000)) stop();
       }, 60);
     });
   }
@@ -296,11 +332,12 @@
   async function listenWhisper(ui) {
     if (!navigator.mediaDevices || !window.MediaRecorder) return { err: "audio-capture" };
     loadASR(); // 녹음하는 동안 모델을 미리 받기 시작
-    const rec = await recordUtterance(ui.level);
+    const rec = await recordUtterance(ui.level, ui.wait, ui.pause);
     if (rec.err) return { err: rec.err };
-    if (!rec.blob.size) return { err: "no-speech" };
+    if (!rec.blob.size) return { err: "no-speech", silent: true };
     const r = await transcribe(rec.blob, ui.status);
-    return { ...r, blob: rec.blob };
+    // 말소리가 전혀 없었음 = 아직 생각 중 (못 알아들은 게 아님)
+    return { ...r, blob: rec.blob, silent: !r.alts?.length && rec.meter && !rec.spoke };
   }
 
   // ---------- 수업 하나 (화상 통화) ----------
@@ -402,6 +439,8 @@
       const rs = S.records.filter(r => r.kid === k.id && r.src === "english" && r.eng && r.eng.lesson === id);
       return rs.length ? Math.max(...rs.map(r => r.eng.avg || 0)) : null;
     };
+    // 처음 보여 줄 난이도 = 지난번에 고른 것, 없으면 아직 다 못 마친 가장 쉬운 난이도
+    const tierNow = set.tier || (E.tiers.find(T => E.lessons.some(l => l.tier === T.id && (best(l.id) || 0) < 80)) || E.tiers[0]).id;
     h(`
       <p class="lead">퓨어데이 친구들이 영어 선생님이 돼서 화상으로 수업해요. 듣고 → 따라 말하면 → 알아들은 만큼 바로 채점해요.</p>
       <h3 class="sec">1. 오늘의 튜터</h3>
@@ -410,9 +449,13 @@
           <span class="face">${t.files && t.files.face ? `<img src="${esc(t.files.face)}" alt="">` : esc(t.name.slice(0, 1))}</span>
           <b>${esc(t.name)}</b><span>${esc(t.tag)}</span></button>`).join("")}</div>
       <div class="row" style="margin:-4px 0 14px"><button class="btn ghost small" id="hi">🔊 튜터 목소리 들어 보기</button></div>
-      <h3 class="sec">2. 수업 고르기</h3>
-      <div class="lessons">${E.lessons.map(l => { const b = best(l.id); return `
-        <button class="lesson" data-l="${l.id}"><span class="lv">${esc(l.level)}</span><b>${esc(l.title)}</b><span class="g">${esc(l.goal)}</span>${b != null ? `<span class="tag ${b >= 80 ? "ok" : "c"}">최고 ${b}점</span>` : ""}</button>`; }).join("")}</div>
+      <h3 class="sec">2. 난이도와 수업 고르기</h3>
+      <div class="tiers">${E.tiers.map(T => { const ls = E.lessons.filter(l => l.tier === T.id), n = ls.filter(l => (best(l.id) || 0) >= 80).length; return `
+        <button data-tier="${T.id}" class="${tierNow === T.id ? "on" : ""}" style="--c:${T.color}"><b>${T.en}</b><span>${esc(T.name)} · ${n}/${ls.length}</span></button>`; }).join("")}</div>
+      ${E.tiers.map(T => `<div class="tier-box" data-tb="${T.id}" ${tierNow === T.id ? "" : "hidden"}>
+        <p class="note" style="margin:0 0 8px">${esc(T.desc)} · 따라 말하기 ${T.pass}점이면 통과${T.minWords > 1 ? ` · 대답은 ${T.minWords}단어 이상` : ""}</p>
+        <div class="lessons">${E.lessons.filter(l => l.tier === T.id).map(l => { const b = best(l.id); return `
+          <button class="lesson" data-l="${l.id}" style="--c:${T.color}"><span class="lv">${esc(T.en)} ${l.no}단계</span><b>${esc(l.title)}</b><span class="g">${esc(l.goal)}</span>${b != null ? `<span class="tag ${b >= 80 ? "ok" : "c"}">최고 ${b}점</span>` : ""}</button>`; }).join("")}</div></div>`).join("")}
       <details class="card more" style="margin-top:14px"><summary>⚙️ 수업 설정 (다음에도 그대로)</summary>
         <div style="margin-top:12px">
           <label class="check"><input type="checkbox" id="e-ko" ${set.ko ? "checked" : ""}> 한국어 자막 보기</label>
@@ -445,6 +488,11 @@
     on(".tutors button", "click", e => { setE("tutor", e.currentTarget.dataset.t); $view.querySelectorAll(".tutors button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); });
     on("#hi", "click", () => { const t = tutorOf(eset().tutor); speak(t, t.hello, eset().slow); });
     on(".lesson", "click", e => go("call/" + e.currentTarget.dataset.l));
+    on(".tiers button", "click", e => {
+      const id = e.currentTarget.dataset.tier; setE("tier", id);
+      $view.querySelectorAll(".tiers button").forEach(b => b.classList.toggle("on", b.dataset.tier === id));
+      $view.querySelectorAll(".tier-box").forEach(b => { b.hidden = b.dataset.tb !== id; });
+    });
     on("#e-ko", "change", e => setE("ko", e.target.checked));
     on("#e-slow", "change", e => setE("slow", e.target.checked));
     on("#e-cam", "change", e => setE("cam", e.target.checked));
@@ -482,7 +530,7 @@
 
   routes.call = async (lid) => {
     const k = kid(), set = eset(), t = tutorOf(set.tutor), L = lessonOf(lid);
-    top(`${t.name} 선생님 · 영어`, true);
+    top(`${t.name} 선생님 · ${L.level || "영어"}`, true);
     hangup();
     C = { alive: true, t, L, k, i: -1, items: [], started: Date.now(), secs: 0, speaking: false, state: "idle" };
     const me = C;
@@ -541,7 +589,8 @@
   async function stepSpeak(s, kind) {
     const target = kind === "repeat" ? s.repeat : s.answer;
     C.lastSay = [target, s.ko];
-    const item = { kind, text: target, ko: s.ko, score: null, heard: "", tries: 0, pass: false, auto: 0 };
+    const T = C.L.T || {}, PASSL = T.pass || PASS, MINW = kind === "answer" ? (T.minWords || 1) : 1;
+    const item = { kind, text: target, ko: s.ko, score: null, heard: "", tries: 0, pass: false, auto: 0, waits: 0 };
     let lastMine = null, lastRes = null, lastHeard = null;
     C.items.push(item);
     const draw = (res, heard, myBlob, msg) => {
@@ -550,7 +599,7 @@
         <div class="target">${kind === "repeat" ? coloredTarget(target, res) : esc(target)}</div>
         ${eset().ko ? `<p class="ko">${esc(s.ko)}</p>` : ""}
         ${kind === "repeat" && s.tip ? `<p class="tip">💡 ${esc(s.tip)}</p>` : ""}
-        ${kind === "answer" ? `<p class="tip">💡 ${esc(s.hint)} · 예: <b>${esc(s.model)}</b></p>` : ""}
+        ${kind === "answer" ? (T.hint === "after" && !item.tries ? `<p class="tip">💡 먼저 내 말로 대답해 보세요${MINW > 1 ? ` (${MINW}단어 이상)` : ""} — 한 번 말해 보면 예시가 나와요</p>` : `<p class="tip">💡 ${esc(s.hint)} · 예: <b>${esc(s.model)}</b></p>`) : ""}
         ${heard != null ? `<div class="heard ${item.pass ? "ok" : ""}"><span>알아들은 말</span><b>${heard ? esc(heard) : "(못 알아들었어요)"}</b>${res ? `<em>${res.score}점</em>` : ""}</div>` : ""}
         ${msg ? `<p class="msg">${msg}</p>` : ""}
         <button class="mic" id="mic" ${SRc || eset().asr === "whisper" ? "" : "disabled"}><span>🎤</span>${item.tries ? "다시 말하기 (채점)" : "눌러서 말하기 (채점)"}</button>
@@ -581,18 +630,34 @@
         stopVoice();
         act("nod");
         if (W) { C.recStop = () => {}; await sleep(350); if (!C || !C.alive) return; C.recStop = null; } // 튜터 목소리 울림이 사라진 뒤 듣기 (스피커일 때)
-        const good = kind === "repeat" ? (txt => scoreWords(target, txt).score >= 100) : (txt => accepts(s, txt) && words(txt).length >= 2);
+        const good = kind === "repeat" ? (txt => scoreWords(target, txt).score >= 100) : (txt => accepts(s, txt) && words(txt).length >= Math.max(2, MINW));
+        // 말 시작 전에 기다리는 시간 · 말 사이 쉬어도 기다리는 시간 (대답은 생각할 시간이 더 필요)
+        const lim = { wait: kind === "answer" ? (T.id === "hard" ? 20000 : 15000) : 12000, pause: kind === "answer" ? (T.pause || 2000) : Math.min(T.pause || 2000, 2000) };
         const r = W
           ? await listenWhisper({
               level: (v, spoke) => { const hv = document.getElementById("mic"); if (hv) { hv.style.setProperty("--lv", v.toFixed(2)); if (spoke && !hv.dataset.sp) { hv.dataset.sp = "1"; hv.innerHTML = "<span>⏺</span>듣고 있어요… <small>· 다 말했으면 누르기</small>"; } } },
-              status: msg => { const hv = document.getElementById("mic"); if (hv) { hv.classList.add("wait"); hv.innerHTML = `<span>⏳</span>${esc(msg)}`; } }
+              status: msg => { const hv = document.getElementById("mic"); if (hv) { hv.classList.add("wait"); hv.innerHTML = `<span>⏳</span>${esc(msg)}`; } },
+              wait: lim.wait, pause: lim.pause
             })
-          : await listen(txt => { const hv = document.querySelector(".mic"); if (hv) hv.innerHTML = `<span>👂</span>${esc(txt)} <small>· 다 말했으면 누르기</small>`; }, good);
+          : await listen(txt => { const hv = document.querySelector(".mic"); if (hv) hv.innerHTML = `<span>👂</span>${esc(txt)} <small>· 다 말했으면 누르기</small>`; }, good, lim);
         if (r.blob && r.blob.size) lastMine = r.blob;
         const blob = lastMine;
         if (!C || !C.alive) return;
-        item.tries++;
         const alts = r.alts || [];
+        // v21: 아무 말도 안 했으면(생각 중) '못 들었다'고 하지 않음 — 튜터가 "천천히 해요" 하고 한 번 더 기다린 뒤, 그래도 없으면 조용히 버튼만
+        if (!alts.length && r.silent) {
+          const b2 = document.getElementById("mic");
+          if (b2) { b2.classList.remove("on", "wait"); delete b2.dataset.sp; }
+          if (item.waits < 1) {
+            item.waits++;
+            draw(lastRes, lastHeard, lastMine, "천천히 생각해도 괜찮아요 — 준비되면 말해 주세요 🙂");
+            await say(pickOne(E.wait || ["Take your time. I'm listening."]), "", false);
+            if (C && C.alive) { await sleep(300); startListen(); }
+            return;
+          }
+          return draw(lastRes, lastHeard, lastMine, "준비되면 🎤 를 눌러서 말해 주세요. 🔊 튜터 발음을 다시 들어도 돼요.");
+        }
+        item.tries++;
         const again = async () => { if (C && C.alive && item.auto < 2) { item.auto++; await sleep(500); startListen(); } };
         if (!alts.length) {
           const hard = { "not-allowed": "마이크 권한이 필요해요 — 주소창의 마이크 허용을 확인해 주세요", "service-not-allowed": "이 브라우저에서는 음성 인식이 막혀 있어요", "network": "음성 인식은 인터넷이 필요해요", "audio-capture": "마이크를 찾을 수 없어요", "asr": "음성 인식 모델을 못 받았어요 — 인터넷을 확인하고 다시 눌러 주세요. 설정에서 '빠르게'로 바꿔도 돼요." }[r.err];
@@ -601,25 +666,27 @@
           await say(pickOne(E.notHeard), "", false);
           return again();
         }
-        let heard = alts[0] || "", res = null;
+        let heard = alts[0] || "", res = null, shortAlt = false;
         if (kind === "repeat") {
           // 여러 후보 중 목표 문장에 가장 가까운 것
           let best = null;
           alts.forEach(a => { const x = scoreWords(target, a); if (!best || x.score > best.score) { best = x; heard = a; } });
           res = best;
-          item.score = Math.max(item.score || 0, res.score); item.heard = heard; item.pass = item.pass || res.score >= PASS;
+          item.score = Math.max(item.score || 0, res.score); item.heard = heard; item.pass = item.pass || res.score >= PASSL;
         } else {
-          const okAlt = alts.find(a => accepts(s, a));
+          const okAlt = alts.find(a => accepts(s, a) && words(a).length >= MINW);
+          shortAlt = !okAlt && MINW > 1 && alts.some(a => accepts(s, a));
           if (okAlt) heard = okAlt;
           item.heard = heard; item.pass = item.pass || !!okAlt; item.score = okAlt ? 100 : Math.max(item.score || 0, 0);
         }
         lastRes = res; lastHeard = heard;
         const praise = pickOne(E.praise), retry = pickOne(E.retry);
-        if ((kind === "repeat" && res.score >= PASS) || (kind === "answer" && item.score === 100)) { draw(res, heard, blob, `🎉 ${esc(praise)}`); act("praise"); await say(praise, "", false); }
+        if ((kind === "repeat" && res.score >= PASSL) || (kind === "answer" && item.score === 100)) { draw(res, heard, blob, `🎉 ${esc(praise)}`); act("praise"); await say(praise, "", false); }
         else if (kind === "repeat") { draw(res, heard, blob, `빨간 단어를 잘 듣고 다시! — ${esc(retry)}`); await say(retry, "", false); await say(target, s.ko, true); await again(); }
+        else if (shortAlt) { draw(null, heard, blob, `좋아요! 조금 더 길게 — ${MINW}단어 이상으로 말해 볼까요? 예: <b>${esc(s.model)}</b>`); await say(`Good! Can you say a little more? For example, ${s.model}`, "", eset().slow); await again(); }
         else { draw(null, heard, blob, `이렇게 말해 볼까요? <b>${esc(s.model)}</b>`); await say(`You can say, ${s.model}`, "", eset().slow); await again(); }
       };
-      on("#mic", "click", () => { getAC(); if (C && C.sr) { try { C.sr.stop(); } catch (x) { /* 무시 */ } return; } if (C && C.recStop) { C.recStop(); return; } item.auto = 0; startListen(); });
+      on("#mic", "click", () => { getAC(); if (C && C.sr) { try { C.sr.stop(); } catch (x) { /* 무시 */ } return; } if (C && C.recStop) { C.recStop(); return; } item.auto = 0; item.waits = 0; startListen(); });
     };
     draw(null, null, null, "");
     await say(kind === "repeat" ? `Repeat after me. ${target}` : target, s.ko, eset().slow);
@@ -638,7 +705,7 @@
     const k = c.k;
     const r = {
       id: uid(), kid: k.id, at: c.started, src: "english",
-      problem: `🇺🇸 영어 화상 수업 · ${c.L.title} (${c.t.name} 선생님)`,
+      problem: `🇺🇸 영어 화상 수업 · ${c.L.level ? c.L.level + "단계 · " : ""}${c.L.title} (${c.t.name} 선생님)`,
       stuck: c.items.filter(x => x.score != null && !x.pass).map(x => x.text).join(" / "),
       changed: "", explained: false, praise: "", memo: early ? "중간에 끝냄" : "",
       eng: { tutor: c.t.id, tutorName: c.t.name, lesson: c.L.id, title: c.L.title, secs: Math.round((Date.now() - c.started) / 1000), avg, items: c.items.map(({ kind, text, ko, score, heard, tries, pass }) => ({ kind, text, ko, score, heard, tries, pass })), media: blob && blob.size ? { kind: c.recKind, mime: c.recMime, size: blob.size } : null },
@@ -649,12 +716,14 @@
       S.records.unshift(r); save();
     }
     C = null;
+    const nextL = E.lessons[E.lessons.indexOf(c.L) + 1] || null; // BASIC 5 다음은 MIDDLE 1, HARD 5 가 마지막
     const el = task(`
       <div class="done">${c.items.some(x => x.score != null) ? `<div class="big">${avg}<small>점</small></div>` : `<p class="note">아직 채점한 문장이 없어요.</p>`}
         <p><b>${esc(c.t.en)}</b>: ${esc(avg >= 80 ? "Amazing work today! See you next time." : avg >= 50 ? "Good job! Let's practice again soon." : "Thank you for trying! Every try makes you better.")}</p></div>
       <ul class="sum">${c.items.map(x => `<li><span class="tag ${x.pass ? "ok" : "c"}">${x.score == null ? "–" : x.score + "점"}</span> ${esc(x.text)}</li>`).join("") || "<li>아직 말한 문장이 없어요</li>"}</ul>
       ${blob && blob.size ? `<button class="btn ghost small block" id="dl">💾 수업 ${c.recKind === "video" ? "영상" : "녹음"} 파일로 저장 (${(blob.size / 1048576).toFixed(1)}MB)</button>` : ""}
-      <div class="row" style="margin-top:10px"><button class="btn coral" id="re">🔁 같은 수업 다시</button><button class="btn ghost" id="list">다른 수업</button></div>
+      ${nextL ? `<button class="btn coral block" id="nextl" style="margin-top:10px">다음 수업 ▶ ${esc(nextL.level)}단계 · ${esc(nextL.title)}</button>` : ""}
+      <div class="row" style="margin-top:10px"><button class="btn ${nextL ? "ghost" : "coral"}" id="re">🔁 같은 수업 다시</button><button class="btn ghost" id="list">다른 수업</button></div>
       ${c.items.length ? `<button class="btn ghost small block" id="rec" style="margin-top:10px">📒 기록에서 보기</button>` : ""}`);
     if (!el) return;
     const v = document.getElementById("me"); if (v) v.hidden = true;
@@ -663,6 +732,7 @@
     speak(c.t, avg >= 80 ? "Amazing work today! See you next time." : "Good job today! See you next time.", false);
     on("#dl", "click", () => download(blob, `영어수업_${c.L.id}_${new Date(c.started).toISOString().slice(0, 10)}.${extOf(c.recMime || blob.type)}`));
     on("#re", "click", () => routes.call(c.L.id));
+    on("#nextl", "click", () => { if (nextL.tier !== c.L.tier) setE("tier", nextL.tier); go("call/" + nextL.id); });
     on("#list", "click", () => go("english"));
     on("#rec", "click", () => go("rec/" + r.id));
   }

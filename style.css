@@ -204,6 +204,14 @@ video.media { background: #000; }
 .lessons { display: flex; flex-direction: column; gap: 8px; }
 .lesson { text-align: left; background: #fff; border: 1.5px solid var(--line); border-radius: 14px; padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
 .lesson .lv { font-size: 12px; color: var(--coral); font-weight: 700; }
+.lesson[style] .lv { color: var(--c); }
+/* v21 난이도 탭 (BASIC · MIDDLE · HARD) */
+.tiers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 0 10px; }
+.tiers button { background: #fff; border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.tiers button b { font-size: 15px; letter-spacing: .04em; color: var(--c); }
+.tiers button span { font-size: 12px; color: var(--muted); }
+.tiers button.on { background: var(--c); border-color: var(--c); }
+.tiers button.on b, .tiers button.on span { color: #fff; }
 .lesson b { font-size: 16px; }
 .lesson .g { font-size: 13.5px; color: var(--muted); font-style: italic; }
 .monitor { background: #0b1220; border-radius: 22px; padding: 8px; margin: 0 0 12px; box-shadow: 0 10px 30px rgba(11,18,32,.25); }
