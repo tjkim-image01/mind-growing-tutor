@@ -85,7 +85,8 @@
       return fs.length === 1 ? fs[0].n : { t: "mul", a: fs };
     }
     function power() {
-      const b = atom();
+      let b = atom();
+      while (pk() === "!") { i++; b = { t: "fact", a: b }; }   // 5! 계승
       if (pk() === "^") { i++; let neg = false; if (pk() === "-") { neg = true; i++; } const e = atom(); return { t: "pow", b, e: neg ? { t: "add", a: [{ sign: -1, n: e }] } : e }; }
       return b;
     }
@@ -111,6 +112,7 @@
       case "mul": return n.a.reduce((s, x) => (x.op === "/" ? s / ev(x.n, env) : s * ev(x.n, env)), 1);
       case "pow": return Math.pow(ev(n.b, env), ev(n.e, env));
       case "sqrt": return Math.sqrt(ev(n.a, env));
+      case "fact": { const v = ev(n.a, env); if (!(v >= 0 && v <= 20 && Number.isInteger(v))) return NaN; let r = 1; for (let k = 2; k <= v; k++) r *= k; return r; }
     }
     return NaN;
   }
@@ -132,11 +134,12 @@
         for (let j = 0; j < k; j++) r = cmul(r, b);
         return neg ? cdiv([1, 0], r) : r;
       }
+      case "fact": { const v = ev(n, env); return [v, 0]; }
       case "sqrt": { const v = evC(n.a, env); if (Math.abs(v[1]) > 1e-12) return [NaN, NaN]; return v[0] >= 0 ? [Math.sqrt(v[0]), 0] : [0, Math.sqrt(-v[0])]; }
     }
     return [NaN, NaN];
   }
-  const kids = n => (n.t === "par" ? [n.e] : n.t === "add" || n.t === "mul" ? n.a.map(x => x.n) : n.t === "pow" ? [n.b, n.e] : n.t === "sqrt" ? [n.a] : []);
+  const kids = n => (n.t === "par" ? [n.e] : n.t === "add" || n.t === "mul" ? n.a.map(x => x.n) : n.t === "pow" ? [n.b, n.e] : n.t === "sqrt" || n.t === "fact" ? [n.a] : []);
   const some = (n, f) => f(n) || kids(n).some(k => some(k, f));
   const hasVar = n => some(n, x => x.t === "var");
   const hasPar = n => some(n, x => x.t === "par");
@@ -282,12 +285,22 @@
     return { ok: false };
   }
 
+  function checkMat(f, raw) {
+    const s = String(raw || "").replace(/\s+/g, "").replace(/^M\{|\}$/g, "").replace(/[−–]/g, "-");
+    const rows = s.split(";").map(r => r.split(","));
+    if (rows.length !== f.v.length || rows.some(r => r.length !== f.v[0].length) || rows.flat().some(x => x === "")) return { ok: false, bad: true, msg: "빈 칸을 모두 채워 주세요" };
+    let wrong = 0;
+    try { rows.forEach((r, a) => r.forEach((x, b) => { if (!close(rv(x), f.v[a][b])) wrong++; })); } catch (e) { return { ok: false, bad: true, msg: e.message }; }
+    return wrong ? { ok: false, msg: `${f.v.length * f.v[0].length}칸 중 ${wrong}칸이 달라요.` } : { ok: true };
+  }
+
   // 한 칸 채점 → { ok, near, msg }
   function check(f, raw) {
     if (f.kind === "choice") return raw ? { ok: raw === f.opts[f.v] } : { ok: false, bad: true, msg: "하나를 골라 주세요" };
     if (f.kind === "set") return checkSet(f, raw);
     if (f.kind === "pairs") return checkPairs(f, raw);
     if (f.kind === "ineq") return checkIneq(f, raw);
+    if (f.kind === "mat") return checkMat(f, raw);
     let n;
     try { n = parse(raw); } catch (e) { return { ok: false, bad: true, msg: e.message }; }
     try {
@@ -319,7 +332,8 @@
   }
 
   // ---------- 보이기 ----------
-  const fmt = s => esc(s).replace(/\^\{([^}]*)\}/g, "<sup>$1</sup>").replace(/\^(-?\d+)/g, "<sup>$1</sup>").replace(/\n/g, "<br>");
+  const mxHtml = (body, blank) => { const rows = body.split(";").map(r => r.split(",")); const c = rows[0].length; return `<span class="mx" style="grid-template-columns:repeat(${c},auto)">${rows.flat().map(v => `<span>${blank ? "" : v.trim()}</span>`).join("")}</span>`; };
+  const fmt = s => esc(s).replace(/M\{([^{}]*)\}/g, (m, b) => mxHtml(b)).replace(/(^|[^A-Za-z0-9])(\d+|n)([PC])(\d+|r)(?![A-Za-z0-9])/g, "$1<sub>$2</sub>$3<sub>$4</sub>").replace(/_\{([^}]*)\}/g, "<sub>$1</sub>").replace(/\^\{([^}]*)\}/g, "<sup>$1</sup>").replace(/\^(-?\d+)/g, "<sup>$1</sup>").replace(/\n/g, "<br>");
   const fieldShow = f => (f.show != null ? f.show : f.kind === "num" ? String(f.v) : f.p ? P.str(f.p) : f.e);
   // 정답지 풀이: 답을 되풀이하기만 하는 마지막 힌트는 빼고, 과정이 있는 것만
   const keyNote = p => {
@@ -334,8 +348,8 @@
   const AREAS = [
     { id: "p1", n: "①", title: "다항식", file: "math/p1-poly.js?v=1", open: true },
     { id: "p2", n: "②", title: "방정식과 부등식", file: "math/p2-eq.js?v=1", open: true },
-    { id: "p3", n: "③", title: "경우의 수", open: false },
-    { id: "p4", n: "④", title: "행렬", open: false }
+    { id: "p3", n: "③", title: "경우의 수", file: "math/p3-count.js?v=1", open: true },
+    { id: "p4", n: "④", title: "행렬", file: "math/p4-matrix.js?v=1", open: true }
   ];
   window.MATH_AREAS = window.MATH_AREAS || {};
   const areaP = {};
@@ -411,12 +425,12 @@
   const PH = {
     poly: "식 (예: x^2 - 3x + 2)", num: "숫자 (분수 3/2, 루트 √2)", cx: "a + bi 꼴 (예: 3 - 2i)",
     set: "근을 쉼표로 (예: 2, -3 또는 1 ± √2)", pairs: "(x, y) 를 쉼표로 (예: (1, 2), (2, 1))",
-    ineq: "예: -2 < x ≤ 3 / x < 1 또는 x > 4 / 모든 실수 / 해는 없다"
+    ineq: "예: -2 < x ≤ 3 / x < 1 또는 x > 4 / 모든 실수 / 해는 없다", mat: ""
   };
   const KEYS = {
-    poly: ["x", "y", "^2", "^3", "^", "(", ")", "+", "-", "/"], num: ["√", "(", ")", "-", "/"],
+    poly: ["x", "y", "^2", "^3", "^", "(", ")", "+", "-", "/"], num: ["√", "(", ")", "-", "/", "!"],
     cx: ["i", "√", "^", "(", ")", "+", "-", "/"], set: ["±", "√", "i", ", ", "(", ")", "+", "-", "/"],
-    pairs: ["(", ")", ", ", "√", "-", "/"], ineq: ["<", "≤", ">", "≥", " 또는 ", "-", "/", "√"]
+    pairs: ["(", ")", ", ", "√", "-", "/"], ineq: ["<", "≤", ">", "≥", " 또는 ", "-", "/", "√"], mat: ["-", "/"]
   };
   const KEYLAB = { "^2": "x²", "^3": "x³", "-": "−", ", ": "," };
   function keysFor(p) {
@@ -541,7 +555,9 @@
       ${tutorBox(esc(say), Q.mood)}
       <div class="card m-q"><div class="note">${esc(p.tag || "")}${p.diff ? ` · ${esc(p.diff)}` : ""}</div><div class="m-qt">${fmt(p.q)}</div></div>
       <div class="card">
-        ${p.fields.map((f, j) => f.kind === "choice"
+        ${p.fields.map((f, j) => f.kind === "mat"
+          ? `<div class="f m-f">${f.label ? `<span class="m-lab">${fmt(f.label)} =</span>` : ""}<div class="m-mat" style="grid-template-columns:repeat(${f.v[0].length},1fr)">${f.v.map((row, a) => row.map((_, b) => { const g = (st.given[j] || "").split(";")[a]; const val = g ? (g.split(",")[b] || "") : ""; return `<input class="m-cell" data-j="${j}" data-r="${a}" data-c="${b}" value="${esc(val)}" autocomplete="off" inputmode="text" ${done ? "readonly" : ""} aria-label="${a + 1}행 ${b + 1}열">`; }).join("")).join("")}</div><input type="hidden" class="m-in" data-j="${j}" value="${esc(st.given[j] || "")}"></div>`
+          : f.kind === "choice"
           ? `<div class="f m-f">${f.label ? `<span class="m-lab">${fmt(f.label)}</span>` : ""}<div class="m-choice">${f.opts.map(o => `<button data-c="${j}" data-o="${esc(o)}" class="${st.given[j] === o ? "on" : ""}" ${done ? "disabled" : ""}>${fmt(o)}</button>`).join("")}</div><input type="hidden" class="m-in" data-j="${j}" value="${esc(st.given[j] || "")}"></div>`
           : `<label class="f m-f">${f.label ? `<span class="m-lab">${fmt(f.label)} =</span>` : ""}<input class="m-in" data-j="${j}" value="${esc(st.given[j] || "")}" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text" ${done ? "readonly" : ""} placeholder="${esc(PH[f.kind] || PH.poly)}"><span class="m-pre" data-p="${j}"></span></label>`).join("")}
         ${done || p.fields.every(f => f.kind === "choice") ? "" : `<div class="m-keys">${keysFor(p).map(k => `<button data-k="${esc(k)}">${KEYLAB[k] || esc(k.trim())}</button>`).join("")}<button data-k="⌫">⌫</button></div>`}
@@ -555,7 +571,9 @@
         ${!done && (st.tries >= 2 || st.hints >= (p.hints || []).length) ? `<button class="btn ghost small block" id="give" style="margin-top:8px">풀이 보고 넘어가기</button>` : ""}
       </div>`);
     Q.msg = ""; Q.say = ""; Q.mood = "";
-    let last = $view.querySelector(".m-in:not([type=hidden])");
+    let last = $view.querySelector(".m-in:not([type=hidden]), .m-cell");
+    const syncMat = j => { const cells = [...$view.querySelectorAll(`.m-cell[data-j="${j}"]`)], R = Math.max(...cells.map(c => +c.dataset.r)) + 1; const rows = []; for (let a = 0; a < R; a++) rows.push(cells.filter(c => +c.dataset.r === a).map(c => c.value.trim()).join(",")); $view.querySelector(`.m-in[data-j="${j}"]`).value = rows.join(";"); };
+    $view.querySelectorAll(".m-cell").forEach(el => { el.addEventListener("focus", () => { last = el; }); el.addEventListener("input", () => syncMat(el.dataset.j)); el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); const b = $view.querySelector("#chk"); if (b) b.click(); } }); });
     on("[data-c]", "click", e => {
       const b = e.currentTarget, j = b.dataset.c;
       $view.querySelector(`.m-in[data-j="${j}"]`).value = b.dataset.o;
@@ -567,7 +585,7 @@
       e.preventDefault(); if (!last) return;
       const k = e.currentTarget.dataset.k, el = last, a = el.selectionStart ?? el.value.length, b = el.selectionEnd ?? el.value.length;
       if (k === "⌫") { const s2 = a === b ? Math.max(0, a - 1) : a; el.value = el.value.slice(0, s2) + el.value.slice(b); el.setSelectionRange(s2, s2); } else { el.value = el.value.slice(0, a) + k + el.value.slice(b); el.setSelectionRange(a + k.length, a + k.length); }
-      el.focus(); prev(el);
+      el.focus(); el.classList.contains("m-cell") ? syncMat(el.dataset.j) : prev(el);
     });
     on("#hint", "click", () => { keep(); st.hints++; Q.say = st.hints === 1 ? LINES.hint : "다음 힌트야. 여기서 한 번 더 생각해 봐."; paintQ(u); });
     on("#chk", "click", () => {
@@ -705,7 +723,7 @@
     const title = [...new Set(sheet.map(s => s.u.title))].join(" · ");
     const body = sheet.map(s => `
       <div class="ws-sec"><h3>${esc(s.u.title)} — ${s.lv === "pre" ? "🔗 중3 연결 확인" : s.lv === "think" ? "🧩 생각 문제" : `Lv${s.lv} ${esc(s.u.levels[s.lv - 1].name)} (${DIFF[s.lv]})`}</h3>
-      ${s.list.map(p => { p._no = ++no; return `<div class="ws-prob"><div class="ws-q"><b>${p._no}.</b> ${fmt(p.q)}</div><div class="ws-ans">${p.fields.map(f => f.kind === "choice" ? `<span>${f.label ? fmt(f.label) + " : " : ""}${f.opts.map((o, k) => "①②③④⑤"[k] + " " + fmt(o)).join("&nbsp;&nbsp; ")}</span>` : `<span>${f.label ? fmt(f.label) + " = " : "답: "}<i></i></span>`).join("")}</div>${opt.space ? `<div class="ws-space"></div>` : ""}</div>`; }).join("")}</div>`).join("");
+      ${s.list.map(p => { p._no = ++no; return `<div class="ws-prob"><div class="ws-q"><b>${p._no}.</b> ${fmt(p.q)}</div><div class="ws-ans">${p.fields.map(f => f.kind === "mat" ? `<span>${f.label ? fmt(f.label) + " = " : "답: "}${mxHtml(f.v.map(r => r.map(() => "").join(",")).join(";"), true).replace('class="mx"', 'class="mx ws-mx"')}</span>` : f.kind === "choice" ? `<span>${f.label ? fmt(f.label) + " : " : ""}${f.opts.map((o, k) => "①②③④⑤"[k] + " " + fmt(o)).join("&nbsp;&nbsp; ")}</span>` : `<span>${f.label ? fmt(f.label) + " = " : "답: "}<i></i></span>`).join("")}</div>${opt.space ? `<div class="ws-space"></div>` : ""}</div>`; }).join("")}</div>`).join("");
     const key = opt.key ? `<div class="ws-key"><h2>정답과 풀이</h2>${sheet.flatMap(s => s.list).map(p => `<div class="ws-k"><b>${p._no}.</b> ${p.fields.map(f => `${f.label ? fmt(f.label) + " = " : ""}${fmt(fieldShow(f))}`).join(" , ")}${keyNote(p)}</div>`).join("")}</div>` : "";
     top("문제지 미리보기", true);
     h(`

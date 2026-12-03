@@ -1,7 +1,7 @@
 // 마인드 그로잉 튜터 서비스 워커 — 고칠 때마다 VER 을 올림
 // v16: 카테고리 코드(english 등)는 화면에서 들어갈 때 받음. 여기 미리 받아 두는 건 오프라인용(첫 화면 속도와 무관)
-const VER = "mind-growing-v18";
-const FILES = ["./", "index.html", "style.css?v=13", "data.js?v=5", "bank.js?v=3", "adult.js?v=3", "app.js?v=9", "english-data.js?v=15", "english.js?v=11", "manifest.webmanifest",
+const VER = "mind-growing-v19";
+const FILES = ["./", "index.html", "style.css?v=14", "data.js?v=5", "bank.js?v=3", "adult.js?v=3", "app.js?v=10", "english-data.js?v=15", "english.js?v=11", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VER).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {

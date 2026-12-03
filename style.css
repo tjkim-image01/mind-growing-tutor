@@ -359,3 +359,10 @@ sup { font-size: .72em; line-height: 0; }
 .m-choice { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 6px; }
 .m-choice button { text-align: left; padding: 12px 14px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; font: inherit; font-size: 16px; color: var(--ink); }
 .m-choice button.on { border-color: var(--coral); background: var(--coral-soft); font-weight: 600; }
+/* v19 행렬 */
+.mx { display: inline-grid; vertical-align: middle; gap: 2px 12px; padding: 3px 9px; margin: 2px 4px; border-left: 2px solid currentColor; border-right: 2px solid currentColor; border-radius: 7px; text-align: center; line-height: 1.35; }
+.m-mat { display: grid; gap: 8px; padding: 8px 12px; border-left: 3px solid var(--navy); border-right: 3px solid var(--navy); border-radius: 12px; max-width: 320px; margin: 4px 0 8px; }
+.m-cell { width: 100%; min-width: 0; text-align: center; font-size: 18px; padding: 10px 4px; border: 1.5px solid var(--line); border-radius: 10px; font-family: ui-monospace, Consolas, monospace; }
+.ws-mx { min-width: 60px; }
+.ws-mx span { display: inline-block; width: 34px; height: 22px; border-bottom: 1px solid #555; }
+sub { font-size: .7em; }
