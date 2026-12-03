@@ -347,7 +347,7 @@
   // ---------- 영역 (자료 파일은 들어갈 때만) ----------
   const AREAS = [
     { id: "p1", n: "①", title: "다항식", file: "math/p1-poly.js?v=1", open: true },
-    { id: "p2", n: "②", title: "방정식과 부등식", file: "math/p2-eq.js?v=1", open: true },
+    { id: "p2", n: "②", title: "방정식과 부등식", file: "math/p2-eq.js?v=2", open: true },
     { id: "p3", n: "③", title: "경우의 수", file: "math/p3-count.js?v=1", open: true },
     { id: "p4", n: "④", title: "행렬", file: "math/p4-matrix.js?v=1", open: true }
   ];

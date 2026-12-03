@@ -215,9 +215,11 @@
         () => { const [r1, r2] = distinct(2, -4, 4), m = nz(-3, 3), n = nz(-4, 4), b = m - (r1 + r2), c = n + r1 * r2;
           return { tag: "교점의 x 좌표", q: `y = ${P.str(q2(b, c))} 의 그래프와 직선 y = ${P.str(lin(m, n))} 의 교점의 x 좌표를 모두 구하세요.`, fields: [intSet([r1, r2])], hints: ["교점에서는 두 y 값이 같아요.", `${P.str(q2(b, c))} = ${P.str(lin(m, n))} → ${eq0(q2(b - m, c - n))}`, `x = ${r1}, ${r2}`] }; }
       ] },
-      { name: "최댓값 · 최솟값", gens: [() => {
-        const a = pick([1, -1, 2, -2]), p = nz(-4, 4), q = nz(-6, 6), f = P.add(P.scale(P.pow(lin(1, -p), 2), a), C(q)), mx = a < 0;
-        return { tag: mx ? "최댓값" : "최솟값", q: `y = ${P.str(f)} 의 ${mx ? "최댓값" : "최솟값"}과 그때의 x 의 값을 구하세요.`, fields: [num(q, mx ? "최댓값" : "최솟값"), num(p, "그때의 x")], hints: ["완전제곱식 꼴 y = a(x - p)^2 + q 로 바꾸면?", `y = ${a === 1 ? "" : a === -1 ? "-" : a}(x${sg(-p)})^2${sg(q)} · x^2 의 계수가 ${a > 0 ? "양수 → 아래로 볼록" : "음수 → 위로 볼록"}`, `x = ${p} 에서 ${mx ? "최댓값" : "최솟값"} ${q}`] };
+      // 교육과정 [10공수1-02-06] 해설: 최대 · 최소는 제한된 범위에서만 → Lv4 는 꼭짓점이 범위 안, Lv5 는 범위 밖일 수도
+      { name: "최대 · 최소 (꼭짓점이 범위 안)", gens: [() => {
+        const a = pick([1, -1, 2, -2]), p = nz(-3, 3), q = nz(-6, 6), lo = p - ri(1, 3), hi = p + ri(1, 3), f = P.add(P.scale(P.pow(lin(1, -p), 2), a), C(q)), g = x => a * (x - p) ** 2 + q;
+        const ends = Math.max(g(lo), g(hi)) * (a > 0 ? 1 : 0) + Math.min(g(lo), g(hi)) * (a > 0 ? 0 : 1), M = a > 0 ? ends : q, m = a > 0 ? q : ends;
+        return { tag: "꼭짓점이 범위 안", q: `${lo} ≤ x ≤ ${hi} 에서 y = ${P.str(f)} 의 최댓값과 최솟값을 구하세요.`, fields: [num(M, "최댓값"), num(m, "최솟값")], hints: ["완전제곱식 꼴로 바꾸면 꼭짓점이 보여요. 꼭짓점이 범위 안에 있을까?", `y = ${a === 1 ? "" : a === -1 ? "-" : a}(x${sg(-p)})^2${sg(q)} → 꼭짓점 x = ${p} 에서 ${q} (${a > 0 ? "최솟값" : "최댓값"}). 양 끝: f(${lo}) = ${g(lo)}, f(${hi}) = ${g(hi)}`, `최댓값 ${M}, 최솟값 ${m}`] };
       }] },
       { name: "범위가 정해진 최대 · 최소", gens: [() => {
         const a = pick([1, -1]), p = ri(-3, 3), q = ri(-5, 5), lo = ri(-4, 1), hi = lo + ri(2, 5);
@@ -288,8 +290,13 @@
         () => { const [m, n] = distinct(2, -3, 3, w => w !== 0 && w !== -1), L = Math.abs((m + 1) * (n + 1)), s = pick([1, -1, 2]) * L;
           const e1 = P.mul(P.add(X, P.y(-m)), P.add(X, P.y(-n))), sol = [[m * s / (m + 1), s / (m + 1)], [n * s / (n + 1), s / (n + 1)]];
           return { tag: "인수분해되는 식", q: `연립방정식\n${eq0(e1)}\nx + y = ${s}\n을 푸세요.`, fields: [pairs(sol)], hints: ["첫 번째 식을 인수분해할 수 있을까?", `(x${sg(-m, "y")})(x${sg(-n, "y")}) = 0 → x = ${m === 1 ? "" : m}y 또는 x = ${n === 1 ? "" : n}y`, pairs(sol).show] }; },
-        () => { const [u, v] = distinct(2, 1, 5);
-          return { tag: "대칭식", q: `연립방정식\nx^2 + y^2 = ${u * u + v * v}\nxy = ${u * v}\n을 푸세요.`, fields: [pairs([[u, v], [v, u], [-u, -v], [-v, -u]])], hints: ["(x + y)^2 과 (x - y)^2 을 만들어 볼까?", `(x + y)^2 = ${u * u + v * v} + ${2 * u * v} → x + y = ±${u + v}`, pairs([[u, v], [v, u], [-u, -v], [-v, -u]]).show] }; }
+        // 두 이차식 중 하나가 인수분해되는 경우만 (교육과정 [10공수1-02-08] 해설)
+        () => { const t = ri(1, 3), T = pick([
+            { f: "x^2 - y^2 = 0", fac: "(x - y)(x + y) = 0 → x = y 또는 x = -y", g: `x^2 + y^2 = ${2 * t * t}`, sol: [[t, t], [-t, -t], [t, -t], [-t, t]] },
+            { f: "x^2 - xy - 2y^2 = 0", fac: "(x - 2y)(x + y) = 0 → x = 2y 또는 x = -y", g: `x^2 - xy + y^2 = ${3 * t * t}`, sol: [[2 * t, t], [-2 * t, -t], [-t, t], [t, -t]] },
+            { f: "x^2 - xy = 0", fac: "x(x - y) = 0 → x = 0 또는 x = y", g: `x^2 - xy + y^2 = ${t * t}`, sol: [[0, t], [0, -t], [t, t], [-t, -t]] }
+          ]);
+          return { tag: "한 식이 인수분해될 때", q: `연립방정식\n${T.f}\n${T.g}\n을 푸세요.`, fields: [pairs(T.sol)], hints: ["두 식 중 인수분해되는 식은 어느 쪽일까?", T.fac + ". 각각을 다른 식에 넣어요.", pairs(T.sol).show] }; }
       ] }
     ],
     think: [
@@ -321,6 +328,7 @@
     },
     cards: [
       { t: "연립일차부등식", b: "각 부등식의 해를 구한 뒤, 수직선에 그려서 공통부분을 찾아요.\nA < B < C 꼴은 A < B 와 B < C 로 나눠서 풀어요.\n공통부분이 없으면 '해는 없다'.", ex: "x > 1, x ≤ 4 → 1 < x ≤ 4" },
+      { t: "절댓값을 포함한 일차부등식", b: "a > 0 일 때\n|x| < a ⇔ -a < x < a\n|x| > a ⇔ x < -a 또는 x > a\n절댓값이 두 개면, 절댓값 안이 0 이 되는 x 를 기준으로 범위를 나눠 각각 풀고 합쳐요.", ex: "|x - 2| < 3 → -3 < x - 2 < 3 → -1 < x < 5", ask: "|x - 2| 는 수직선에서 x 와 2 사이의 거리예요. 그럼 |x - 2| < 3 은 어떤 점들일까?" },
       { t: "이차부등식과 그래프", b: "a > 0, 두 근 α < β 일 때\n(x - α)(x - β) > 0 → x < α 또는 x > β (그래프가 x 축보다 위)\n(x - α)(x - β) < 0 → α < x < β (그래프가 x 축보다 아래)\nx^2 의 계수가 음수면 양변에 -1 을 곱해 방향을 바꾼 뒤 풀어요.", ask: "아래로 볼록한 포물선을 그려 보면, x 축보다 아래인 부분은 어디일까?" },
       { t: "D = 0, D < 0 일 때", b: "(x - a)^2 > 0 → x ≠ a 인 모든 실수\n(x - a)^2 ≥ 0 → 모든 실수\n(x - a)^2 < 0 → 해는 없다\n(x - a)^2 ≤ 0 → x = a\nD < 0 이고 a > 0 이면 ax^2 + bx + c 는 항상 양수 → '> 0' 은 모든 실수, '< 0' 은 해 없음" },
       { t: "연립이차부등식", b: "각 부등식의 해를 구하고 수직선에서 공통부분을 찾아요. 경계값(포함 · 불포함)을 꼭 확인해요." },
@@ -335,11 +343,23 @@
           const sol = [IV(lo, o1 === "<=", hi, o2 === "<=")];
           return { tag: "A < B < C 꼴", q: `${P.str(lin(1, k + lo))} ${OPS[o1]} ${P.str(lin(2, k))} ${OPS[o2]} ${P.str(lin(1, k + hi))} 를 푸세요.`, fields: [ineq(sol)], hints: ["A < B < C 를 두 부등식으로 나누면?", `${P.str(lin(1, k + lo))} ${OPS[o1]} ${P.str(lin(2, k))} → x ${o1 === "<" ? ">" : "≥"} ${lo} / ${P.str(lin(2, k))} ${OPS[o2]} ${P.str(lin(1, k + hi))} → x ${OPS[o2]} ${hi}`, ineqStr(sol)] }; }
       ] },
+      { name: "절댓값을 포함한 일차부등식", gens: [
+        () => { const a = nz(-5, 5), b = ri(1, 6), op = pick(["<", "<=", ">", ">="]), inside = op[0] === "<", cl = op.length === 2;
+          const sol = inside ? [IV(a - b, cl, a + b, cl)] : [IV(-Inf, false, a - b, cl), IV(a + b, cl, Inf)];
+          return { tag: "|x - a| 꼴", q: `|${P.str(lin(1, -a))}| ${OPS[op]} ${b} 를 푸세요.`, fields: [ineq(sol)], hints: [`|${P.str(lin(1, -a))}| 는 수직선에서 x 와 ${a} 사이의 거리예요. 거리가 ${b} ${inside ? "보다 작은" : "보다 큰"} 점은 어디일까?`, inside ? `-${b} ${OPS[op]} ${P.str(lin(1, -a))} ${OPS[op]} ${b}` : `${P.str(lin(1, -a))} ${op === ">" ? "<" : "≤"} -${b} 또는 ${P.str(lin(1, -a))} ${OPS[op]} ${b}`, ineqStr(sol)] }; },
+        () => { const p = pick([2, 3, -2]), q = nz(-6, 6), c = ri(1, 7), op = pick(["<", "<=", ">", ">="]), inside = op[0] === "<", cl = op.length === 2;
+          const lo = Math.min((q - c) / p, (q + c) / p), hi = Math.max((q - c) / p, (q + c) / p);
+          const sol = inside ? [IV(lo, cl, hi, cl)] : [IV(-Inf, false, lo, cl), IV(hi, cl, Inf)];
+          return { tag: "|ax - b| 꼴", q: `|${P.str(lin(p, -q))}| ${OPS[op]} ${c} 를 푸세요.`, fields: [ineq(sol)], hints: ["절댓값 안을 하나의 덩어리로 보면 |X| " + OPS[op] + " " + c + " 꼴이에요.", inside ? `-${c} ${OPS[op]} ${P.str(lin(p, -q))} ${OPS[op]} ${c} → 각 변을 정리해요.${p < 0 ? " 음수로 나누면 방향이 바뀌어요." : ""}` : `${P.str(lin(p, -q))} ${op === ">" ? "<" : "≤"} -${c} 또는 ${P.str(lin(p, -q))} ${OPS[op]} ${c}`, ineqStr(sol)] }; },
+        () => { const [p, q] = distinct(2, -4, 4).sort((x, y) => x - y), d = q - p; let c = d + ri(1, 6); if ((p + q + c) % 2) c++;
+          const op = pick(["<", "<=", ">", ">="]), inside = op[0] === "<", cl = op.length === 2, lo = (p + q - c) / 2, hi = (p + q + c) / 2;
+          const sol = inside ? [IV(lo, cl, hi, cl)] : [IV(-Inf, false, lo, cl), IV(hi, cl, Inf)];
+          return { tag: "절댓값 두 개", q: `|${P.str(lin(1, -p))}| + |${P.str(lin(1, -q))}| ${OPS[op]} ${c} 를 푸세요.`, fields: [ineq(sol)], hints: [`절댓값 안이 0 이 되는 x = ${p}, ${q} 를 기준으로 범위를 세 개로 나눠 볼까?`, `x < ${p} 일 때 -2x${(p + q) ? (p + q > 0 ? " + " : " - ") + Math.abs(p + q) : ""} ${OPS[op]} ${c} / ${p} ≤ x < ${q} 일 때 ${d} ${OPS[op]} ${c} (${(inside ? d < c || (cl && d === c) : d > c || (cl && d === c)) ? "항상 성립" : "성립 안 함"}) / x ≥ ${q} 일 때 2x${(p + q) ? (p + q > 0 ? " - " : " + ") + Math.abs(p + q) : ""} ${OPS[op]} ${c}`, ineqStr(sol)] }; }
+      ] },
       { name: "이차부등식", gens: [() => {
         const a = pick([1, 1, -1, 2]), [p, q] = distinct(2, -5, 5).sort((x, y) => x - y), op = pick([">", "<", ">=", "<="]), f = P.scale(P.mul(lin(1, -p), lin(1, -q)), a), sol = qsol(p, q, op, a);
         return { tag: "이차부등식", q: `${P.str(f)} ${OPS[op]} 0 을 푸세요.`, fields: [ineq(sol)], hints: [a < 0 ? "x^2 의 계수가 음수예요. 먼저 무엇을 할까?" : "좌변을 인수분해하면? 그래프는 x 축과 어디서 만날까?", `${a < 0 ? "-1 을 곱해 방향을 바꾸고 · " : ""}두 근 ${p}, ${q} · 그래프가 x 축보다 ${(a > 0) === (op[0] === ">") ? "위" : "아래"}인 부분`, ineqStr(sol)] };
-      }] },
-      { name: "D = 0, D < 0 인 이차부등식", gens: [
+      },
         () => { const a = nz(-4, 4), op = pick([">", "<", ">=", "<="]), f = P.pow(lin(1, -a), 2);
           const sol = { ">": [IV(-Inf, false, a, false), IV(a, false, Inf)], ">=": [IV(-Inf, false, Inf, false)], "<": [], "<=": [IV(a, true, a, true)] }[op];
           return { tag: "완전제곱식 꼴", q: `${P.str(f)} ${OPS[op]} 0 을 푸세요.`, fields: [ineq(sol)], hints: ["좌변은 무엇의 제곱일까? 제곱은 언제 0 이고 언제 양수일까?", `(x${sg(-a)})^2 ${OPS[op]} 0`, ineqStr(sol)] }; },
@@ -368,7 +388,7 @@
       { q: "연립부등식\nx^2 - 2x - 8 ≤ 0\nx^2 - 4x + 3 > 0\n을 만족하는 정수 x 의 개수를 구하세요.", fields: [num(4)], hints: ["각각의 해를 구하면?", "① -2 ≤ x ≤ 4 ② x < 1 또는 x > 3", "공통부분 -2 ≤ x < 1 또는 3 < x ≤ 4 → 정수 -2, -1, 0, 4 → 4 개"] },
       { q: "둘레가 20 인 직사각형의 넓이가 21 이상이 되도록 하는 가로의 길이 x 의 범위를 구하세요.", fields: [ineq([IV(3, true, 7, true)])], hints: ["넓이를 x 로 나타내면?", "x(10 - x) ≥ 21 → x^2 - 10x + 21 ≤ 0", "(x - 3)(x - 7) ≤ 0 → 3 ≤ x ≤ 7"] },
       { q: "모든 실수 x 에 대하여 x^2 + 2(k - 1)x + 4 ≥ 0 이 성립할 때, 실수 k 의 범위를 구하세요.", fields: [ineq([IV(-1, true, 3, true)], "k")], hints: ["항상 0 이상이려면 판별식은?", "D/4 = (k - 1)^2 - 4 ≤ 0", "-2 ≤ k - 1 ≤ 2 → -1 ≤ k ≤ 3"] },
-      { q: "2x - 1 < x + 3 ≤ 3x + 5 를 푸세요.", fields: [ineq([IV(-1, true, 4, false)])], hints: ["두 부등식으로 나누면?", "2x - 1 < x + 3 → x < 4 / x + 3 ≤ 3x + 5 → x ≥ -1", "-1 ≤ x < 4"] },
+      { q: "|x - 1| + |x - 3| < 4 를 푸세요.", fields: [ineq([IV(0, false, 4, false)])], hints: ["절댓값 안이 0 이 되는 x 는? 그 값을 기준으로 범위를 나눠 볼까?", "x < 1: 4 - 2x < 4 → x > 0 / 1 ≤ x < 3: 2 < 4 (항상) / x ≥ 3: 2x - 4 < 4 → x < 4", "세 범위를 합치면 0 < x < 4"] },
       { q: "이차부등식 ax^2 + bx + 6 > 0 의 해가 -2 < x < 3 일 때, a + b 의 값을 구하세요.", fields: [num(0)], hints: ["해가 두 수 사이 → x^2 의 계수 a 의 부호는?", "a < 0, ax^2 + bx + 6 = a(x + 2)(x - 3) = ax^2 - ax - 6a", "-6a = 6 → a = -1, b = -a = 1 → a + b = 0"] }
     ]
   };
