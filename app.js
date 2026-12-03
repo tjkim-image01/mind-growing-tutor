@@ -52,7 +52,7 @@
   // 새 카테고리 = PACKS 에 파일 목록 + ROUTE_PACK 에 그 카테고리의 길 이름을 적으면 끝.
   const PACKS = {
     english: ["english-data.js?v=15", "english.js?v=11"],
-    math: ["math.js?v=1"],
+    math: ["math.js?v=2"],
   };
   const ROUTE_PACK = { english: "english", call: "english", math: "math", mu: "math", mk: "math", mq: "math", mathp: "math", mprint: "math" };
   const packP = {};

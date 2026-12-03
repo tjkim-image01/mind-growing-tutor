@@ -80,7 +80,7 @@
       const fs = [{ op: "*", n: power() }];
       while (i < s.length) {
         const c = pk();
-        if (c === "*" || c === "/") { i++; fs.push({ op: c, n: power() }); } else if (c === "(" || /[a-z0-9.]/.test(c)) fs.push({ op: "*", n: power() }); else break;
+        if (c === "*" || c === "/") { i++; fs.push({ op: c, n: power() }); } else if (c === "(" || c === "√" || /[a-z0-9.]/.test(c)) fs.push({ op: "*", n: power() }); else break;
       }
       return fs.length === 1 ? fs[0].n : { t: "mul", a: fs };
     }
@@ -92,6 +92,7 @@
     function atom() {
       const c = pk();
       if (c === "(") { i++; const e = expr(); if (pk() !== ")") throw new Error("괄호 ')' 가 빠졌어요"); i++; return { t: "par", e }; }
+      if (c === "√") { i++; return { t: "sqrt", a: atom() }; }   // √3, √(x+1) — √ 는 바로 뒤 한 덩어리에만
       if (c !== undefined && /[0-9.]/.test(c)) { const j = i; while (i < s.length && /[0-9.]/.test(s[i])) i++; const v = parseFloat(s.slice(j, i)); if (isNaN(v)) throw new Error("숫자를 읽지 못했어요"); return { t: "num", v }; }
       if (c !== undefined && /[a-z]/.test(c)) { i++; return { t: "var", n: c }; }
       throw new Error(c === undefined ? "식이 덜 끝났어요" : `'${c}' 를 읽지 못했어요`);
@@ -109,11 +110,36 @@
       case "add": return n.a.reduce((s, x) => s + x.sign * ev(x.n, env), 0);
       case "mul": return n.a.reduce((s, x) => (x.op === "/" ? s / ev(x.n, env) : s * ev(x.n, env)), 1);
       case "pow": return Math.pow(ev(n.b, env), ev(n.e, env));
+      case "sqrt": return Math.sqrt(ev(n.a, env));
     }
     return NaN;
   }
-  const hasVar = n => n.t === "var" || (n.t === "par" && hasVar(n.e)) || (n.t === "add" && n.a.some(x => hasVar(x.n))) || (n.t === "mul" && n.a.some(x => hasVar(x.n))) || (n.t === "pow" && (hasVar(n.b) || hasVar(n.e)));
-  const hasPar = n => n.t === "par" || (n.t === "add" && n.a.some(x => hasPar(x.n))) || (n.t === "mul" && n.a.some(x => hasPar(x.n))) || (n.t === "pow" && (hasPar(n.b) || hasPar(n.e)));
+  // 복소수 계산 (i² = -1, √(음수) = √(양수)·i)
+  const cmul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+  const cdiv = (a, b) => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; };
+  function evC(n, env) {
+    switch (n.t) {
+      case "num": return [n.v, 0];
+      case "var": if (n.n === "i") return [0, 1]; if (!(n.n in env)) throw new Error(`'${n.n}' 는 이 문제에 없는 문자예요`); return [env[n.n], 0];
+      case "par": return evC(n.e, env);
+      case "add": return n.a.reduce((s, x) => { const v = evC(x.n, env); return [s[0] + x.sign * v[0], s[1] + x.sign * v[1]]; }, [0, 0]);
+      case "mul": return n.a.reduce((s, x) => { const v = evC(x.n, env); return x.op === "/" ? cdiv(s, v) : cmul(s, v); }, [1, 0]);
+      case "pow": {
+        const e = evC(n.e, env), b = evC(n.b, env);
+        if (Math.abs(e[1]) > 1e-12 || Math.abs(e[0] - Math.round(e[0])) > 1e-9) return [NaN, NaN];
+        let k = Math.round(e[0]), r = [1, 0]; const neg = k < 0; k = Math.abs(k);
+        if (k > 10000) return [NaN, NaN];
+        for (let j = 0; j < k; j++) r = cmul(r, b);
+        return neg ? cdiv([1, 0], r) : r;
+      }
+      case "sqrt": { const v = evC(n.a, env); if (Math.abs(v[1]) > 1e-12) return [NaN, NaN]; return v[0] >= 0 ? [Math.sqrt(v[0]), 0] : [0, Math.sqrt(-v[0])]; }
+    }
+    return [NaN, NaN];
+  }
+  const kids = n => (n.t === "par" ? [n.e] : n.t === "add" || n.t === "mul" ? n.a.map(x => x.n) : n.t === "pow" ? [n.b, n.e] : n.t === "sqrt" ? [n.a] : []);
+  const some = (n, f) => f(n) || kids(n).some(k => some(k, f));
+  const hasVar = n => some(n, x => x.t === "var");
+  const hasPar = n => some(n, x => x.t === "par");
   const termCount = n => (n.t === "add" ? n.a.length : 1);
   function factorCount(n) {
     while (n.t === "par" || (n.t === "add" && n.a.length === 1)) n = n.t === "par" ? n.e : n.a[0].n;
@@ -132,14 +158,151 @@
     if (!f._n) f._n = parse(f.e);
     return env => ev(f._n, env);
   };
+  const closeC = (a, b) => close(a[0], b[0]) && close(a[1], b[1]);
+  const Inf = Infinity;
+
+  // ---------- 수 보이기 · 구간 · 근 (② 방정식과 부등식에서 같이 씀) ----------
+  function numS(v) {
+    if (Number.isInteger(v)) return String(v);
+    for (let d = 2; d <= 12; d++) { const n = v * d; if (Math.abs(n - Math.round(n)) < 1e-9) return `${Math.round(n)}/${d}`; }
+    return String(Math.round(v * 1000) / 1000);
+  }
+  function cxStr(re, im) {
+    if (!im) return numS(re);
+    const a = Math.abs(im), body = (a === 1 ? "" : numS(a)) + "i";
+    return re ? `${numS(re)} ${im < 0 ? "-" : "+"} ${body}` : (im < 0 ? "-" : "") + body;
+  }
+  function sqrtSimp(n) { for (let k = Math.floor(Math.sqrt(n)); k >= 1; k--) if (n % (k * k) === 0) return [k, n / (k * k)]; return [1, n]; }
+  // x² + 2Bx + C = 0 의 근 → { vals:[[실수,허수]…], show, kind }
+  function rootsQ(B, Cc) {
+    const D = B * B - Cc, c = -B;
+    if (D === 0) return { vals: [[c, 0]], show: String(c), kind: "double" };
+    const [k, m] = sqrtSimp(Math.abs(D)), val = k * Math.sqrt(m);
+    const rt = m === 1 ? (k === 1 && D < 0 ? "" : String(k)) : `${k === 1 ? "" : k}√${m}`;
+    const pre = c === 0 ? "±" : `${c} ± `;
+    if (D > 0) return m === 1 ? { vals: [[c + k, 0], [c - k, 0]], show: `${c + k}, ${c - k}`, kind: "real" } : { vals: [[c + val, 0], [c - val, 0]], show: pre + rt, kind: "real" };
+    return { vals: [[c, val], [c, -val]], show: pre + rt + "i", kind: "imag" };
+  }
+  const IV = (lo, loIn, hi, hiIn) => ({ lo, loIn: isFinite(lo) && !!loIn, hi, hiIn: isFinite(hi) && !!hiIn });
+  const FLIP = { ">": "<", "<": ">", ">=": "<=", "<=": ">=", "=": "=" };
+  const OPS = { ">": ">", ">=": "≥", "<": "<", "<=": "≤" };
+  const half = (t, op) => (op === ">" ? IV(t, false, Inf) : op === ">=" ? IV(t, true, Inf) : op === "<" ? IV(-Inf, false, t, false) : IV(-Inf, false, t, true));
+  // a(x−p)(x−q) op 0 (p < q)
+  function qsol(p, q, op, a = 1) {
+    if (a < 0) op = FLIP[op];
+    if (op === ">") return [IV(-Inf, false, p, false), IV(q, false, Inf)];
+    if (op === ">=") return [IV(-Inf, false, p, true), IV(q, true, Inf)];
+    if (op === "<") return [IV(p, false, q, false)];
+    return [IV(p, true, q, true)];
+  }
+  // a x + b op c
+  const lsol = (a, b, op, c) => [half((c - b) / a, a < 0 ? FLIP[op] : op)];
+  function inter(A, B) {
+    const out = [];
+    A.forEach(a => B.forEach(b => {
+      let lo, loIn, hi, hiIn;
+      if (a.lo > b.lo) { lo = a.lo; loIn = a.loIn; } else if (a.lo < b.lo) { lo = b.lo; loIn = b.loIn; } else { lo = a.lo; loIn = a.loIn && b.loIn; }
+      if (a.hi < b.hi) { hi = a.hi; hiIn = a.hiIn; } else if (a.hi > b.hi) { hi = b.hi; hiIn = b.hiIn; } else { hi = a.hi; hiIn = a.hiIn && b.hiIn; }
+      if (lo < hi || (lo === hi && loIn && hiIn)) out.push(IV(lo, loIn, hi, hiIn));
+    }));
+    return out.sort((x, y) => x.lo - y.lo);
+  }
+  function ineqStr(L, v = "x") {
+    if (!L.length) return "해는 없다";
+    if (L.length === 1 && !isFinite(L[0].lo) && !isFinite(L[0].hi)) return "모든 실수";
+    if (L.length === 2 && !isFinite(L[0].lo) && !isFinite(L[1].hi) && L[0].hi === L[1].lo && !L[0].hiIn && !L[1].loIn) return `${v} ≠ ${numS(L[0].hi)} 인 모든 실수`;
+    return L.map(I => {
+      if (I.lo === I.hi) return `${v} = ${numS(I.lo)}`;
+      if (!isFinite(I.lo)) return `${v} ${I.hiIn ? "≤" : "<"} ${numS(I.hi)}`;
+      if (!isFinite(I.hi)) return `${v} ${I.loIn ? "≥" : ">"} ${numS(I.lo)}`;
+      return `${numS(I.lo)} ${I.loIn ? "≤" : "<"} ${v} ${I.hiIn ? "≤" : "<"} ${numS(I.hi)}`;
+    }).join(" 또는 ");
+  }
+  const rv = t => { const v = ev(parse(t), {}); if (!isFinite(v)) throw new Error(`'${t}' 를 수로 읽지 못했어요`); return v; };
+  function parseIneq(raw, v) {
+    const s = String(raw).replace(/\s+/g, "").replace(/[−–]/g, "-").replace(/≤|=</g, "<=").replace(/≥|=>/g, ">=").replace(/≠|<>/g, "!=");
+    if (!s) throw new Error("답을 적어 주세요");
+    if (/없/.test(s)) return [];
+    const ne = s.match(/!=([-0-9.\/√()]+)/);
+    if (ne) { const a = rv(ne[1]); return [IV(-Inf, false, a, false), IV(a, false, Inf)]; }
+    if (/모든(실)?수/.test(s)) return [IV(-Inf, false, Inf, false)];
+    return s.split(/또는|or|,|\|/).filter(Boolean).map(pt => {
+      const tk = pt.split(/(<=|>=|<|>|=)/);
+      if (tk.length === 3) {
+        let [L, op, Rr] = tk;
+        if (Rr === v && L !== v) { [L, Rr] = [Rr, L]; op = FLIP[op]; }
+        if (L !== v) throw new Error(`${v} 를 넣어 써 주세요 (예: ${v} > 2)`);
+        const a = rv(Rr);
+        return op === "=" ? IV(a, true, a, true) : half(a, op);
+      }
+      if (tk.length === 5 && tk[2] === v) {
+        const A = rv(tk[0]), B = rv(tk[4]), o1 = tk[1], o2 = tk[3];
+        if (o1[0] === "<" && o2[0] === "<") return IV(A, o1 === "<=", B, o2 === "<=");
+        if (o1[0] === ">" && o2[0] === ">") return IV(B, o2 === ">=", A, o1 === ">=");
+      }
+      throw new Error("부등식을 읽지 못했어요 (예: -2 < x ≤ 3)");
+    }).sort((a, b) => a.lo - b.lo);
+  }
+  function sameIv(A, B, flags) {
+    if (A.length !== B.length) return false;
+    const eqv = (x, y) => (!isFinite(x) && !isFinite(y) && Math.sign(x) === Math.sign(y)) || close(x, y);
+    return A.every((a, k) => { const b = B[k]; return eqv(a.lo, b.lo) && eqv(a.hi, b.hi) && (!flags || (a.loIn === b.loIn && a.hiIn === b.hiIn)); });
+  }
+  const dedupe = L => L.filter((v, k) => L.findIndex(w => closeC(v, w)) === k);
+  const splitPM = s => { const k = s.indexOf("±"); return k < 0 ? [s] : [s.slice(0, k) + "+" + s.slice(k + 1), s.slice(0, k) + "-" + s.slice(k + 1)]; };
+  function checkSet(f, raw) {
+    const s = String(raw).replace(/\s+/g, "").replace(/[a-z]=/g, "").replace(/[−–]/g, "-");
+    if (!s) return { ok: false, bad: true, msg: "답을 적어 주세요" };
+    let got;
+    try { got = dedupe(s.split(/,|또는|or|;/).filter(Boolean).flatMap(splitPM).map(t => evC(parse(t), {}))); } catch (e) { return { ok: false, bad: true, msg: e.message }; }
+    if (got.some(v => !isFinite(v[0]) || !isFinite(v[1]))) return { ok: false, bad: true, msg: "수로 읽지 못한 값이 있어요" };
+    const exp = dedupe(f.vals);
+    const right = got.filter(v => exp.some(w => closeC(v, w))).length;
+    if (right === exp.length && got.length === exp.length) return { ok: true };
+    if (right === got.length && got.length < exp.length) return { ok: false, near: true, msg: `맞는 근이에요! 그런데 근이 더 있어요. 모두 ${exp.length}개예요.` };
+    return { ok: false, msg: right ? `${right}개는 맞았어요. 근이 아닌 값이 섞여 있어요.` : "" };
+  }
+  function checkPairs(f, raw) {
+    const s = String(raw).replace(/\s+/g, "").replace(/[−–]/g, "-");
+    const m = [...s.matchAll(/\(([^()]*?),([^()]*?)\)/g)];
+    if (!m.length) return { ok: false, bad: true, msg: "(x, y) 꼴로 적어 주세요. 여러 개면 쉼표로: (1, 2), (2, 1)" };
+    let got;
+    try { got = dedupe(m.map(x => [rv(x[1]), rv(x[2])])); } catch (e) { return { ok: false, bad: true, msg: e.message }; }
+    const exp = dedupe(f.vals);
+    const right = got.filter(v => exp.some(w => closeC(v, w))).length;
+    if (right === exp.length && got.length === exp.length) return { ok: true };
+    if (right === got.length && got.length < exp.length) return { ok: false, near: true, msg: `맞는 해예요! 해가 더 있어요. 모두 ${exp.length}쌍이에요.` };
+    return { ok: false, msg: right ? `${right}쌍은 맞았어요.` : "" };
+  }
+  function checkIneq(f, raw) {
+    let got;
+    try { got = parseIneq(raw, f.var || "x"); } catch (e) { return { ok: false, bad: true, msg: e.message }; }
+    if (sameIv(got, f.v, true)) return { ok: true };
+    if (sameIv(got, f.v, false)) return { ok: false, near: true, msg: "범위는 맞아요! 경계값을 포함하는지(≤ 인지 < 인지) 다시 볼까요?" };
+    return { ok: false };
+  }
+
   // 한 칸 채점 → { ok, near, msg }
   function check(f, raw) {
+    if (f.kind === "choice") return raw ? { ok: raw === f.opts[f.v] } : { ok: false, bad: true, msg: "하나를 골라 주세요" };
+    if (f.kind === "set") return checkSet(f, raw);
+    if (f.kind === "pairs") return checkPairs(f, raw);
+    if (f.kind === "ineq") return checkIneq(f, raw);
     let n;
     try { n = parse(raw); } catch (e) { return { ok: false, bad: true, msg: e.message }; }
     try {
+      if (f.kind === "cx") {
+        if (some(n, x => x.t === "var" && x.n !== "i")) return { ok: false, near: true, msg: "i 말고 다른 문자는 쓰지 않아요" };
+        if (!closeC(evC(n, {}), f.v)) return { ok: false };
+        if (hasPar(n) || termCount(n) > 2 || some(n, x => x.t === "pow" && some(x.b, y => y.t === "var")) || some(n, x => x.t === "sqrt" && evC(x.a, {})[0] < 0))
+          return { ok: false, near: true, msg: "값은 맞아요! i^2 = -1 을 써서 a + bi 꼴로 정리해 볼까요?" };
+        return { ok: true };
+      }
       if (f.kind === "num") {
         if (hasVar(n)) return { ok: false, near: true, msg: "숫자로 답해 주세요" };
-        return { ok: close(ev(n, {}), f.v) };
+        const v = ev(n, {});
+        if (!isFinite(v) && closeC(evC(n, {}), [f.v, 0])) return { ok: false, near: true, msg: "값은 맞아요! √(음수) 는 i 로 바꿔서 끝까지 계산해 볼까요?" };
+        return { ok: close(v, f.v) };
       }
       const exp = expectedFn(f);
       for (let k = 0; k < 7; k++) {
@@ -165,12 +328,12 @@
     return t && worth ? `<div class="note">${fmt(t)}</div>` : "";
   };
 
-  window.MATHLIB = { P, X, Y, C, lin, F, frac, xm, sg, ri, nz, pick, gcd, parse, check, fmt };
+  window.MATHLIB = { P, X, Y, C, lin, F, frac, xm, sg, ri, nz, pick, gcd, parse, check, fmt, numS, cxStr, cmul, sqrtSimp, rootsQ, IV, qsol, lsol, inter, ineqStr, OPS, Inf };
 
   // ---------- 영역 (자료 파일은 들어갈 때만) ----------
   const AREAS = [
     { id: "p1", n: "①", title: "다항식", file: "math/p1-poly.js?v=1", open: true },
-    { id: "p2", n: "②", title: "방정식과 부등식", open: false },
+    { id: "p2", n: "②", title: "방정식과 부등식", file: "math/p2-eq.js?v=1", open: true },
     { id: "p3", n: "③", title: "경우의 수", open: false },
     { id: "p4", n: "④", title: "행렬", open: false }
   ];
@@ -194,8 +357,8 @@
   function withUnit(uid, fn) {
     const aid = areaOfUnit(uid || "");
     h(`<div class="empty">불러오는 중이에요…</div>`);
-    needArea(aid).then(() => { const u = unitOf(uid); u ? fn(u) : go("math"); })
-      .catch(() => { h(`<div class="empty">불러오지 못했어요. 인터넷 연결을 확인해 주세요.<br><br><button class="btn coral" id="retry">다시 시도</button></div>`); on("#retry", "click", () => withUnit(uid, fn)); });
+    needArea(aid).then(() => { const u = unitOf(uid); if (!u) return go("math"); try { fn(u); } catch (e) { console.error(e); h(`<div class="empty">화면을 그리다 문제가 생겼어요: ${esc(e.message)}<br><br><button class="btn coral" id="retry">다시 시도</button></div>`); on("#retry", "click", () => { Q = null; withUnit(uid, fn); }); window.__mathErr = e.stack; } },
+      () => { h(`<div class="empty">불러오지 못했어요. 인터넷 연결을 확인해 주세요.<br><br><button class="btn coral" id="retry">다시 시도</button></div>`); on("#retry", "click", () => withUnit(uid, fn)); });
   }
 
   // ---------- 튜터 (영어 화상 수업과 같은 퓨어데이 캐릭터) ----------
@@ -242,6 +405,24 @@
   function tutorBox(text, mood) {
     const t = tutorNow();
     return `<div class="m-tutor ${mood || ""}"><img src="${face(t)}" alt="" loading="lazy"><div class="m-bub"><b>${esc(t.name)}</b><span>${text}</span></div></div>`;
+  }
+
+  // ---------- 답 칸 모양 ----------
+  const PH = {
+    poly: "식 (예: x^2 - 3x + 2)", num: "숫자 (분수 3/2, 루트 √2)", cx: "a + bi 꼴 (예: 3 - 2i)",
+    set: "근을 쉼표로 (예: 2, -3 또는 1 ± √2)", pairs: "(x, y) 를 쉼표로 (예: (1, 2), (2, 1))",
+    ineq: "예: -2 < x ≤ 3 / x < 1 또는 x > 4 / 모든 실수 / 해는 없다"
+  };
+  const KEYS = {
+    poly: ["x", "y", "^2", "^3", "^", "(", ")", "+", "-", "/"], num: ["√", "(", ")", "-", "/"],
+    cx: ["i", "√", "^", "(", ")", "+", "-", "/"], set: ["±", "√", "i", ", ", "(", ")", "+", "-", "/"],
+    pairs: ["(", ")", ", ", "√", "-", "/"], ineq: ["<", "≤", ">", "≥", " 또는 ", "-", "/", "√"]
+  };
+  const KEYLAB = { "^2": "x²", "^3": "x³", "-": "−", ", ": "," };
+  function keysFor(p) {
+    const out = [];
+    p.fields.forEach(f => { if (f.kind === "ineq") out.push(f.var || "x"); (KEYS[f.kind] || []).forEach(k => out.push(k)); });
+    return [...new Set(out)];
   }
 
   // ---------- 문제 만들기 ----------
@@ -351,7 +532,7 @@
   function paintQ(u) {
     const p = Q.list[Q.i];
     if (!p) return paintEnd(u);
-    const st = Q.res[Q.i] || (Q.res[Q.i] = { tries: 0, hints: 0, ok: false, shown: false, given: [] });
+    const st = Q.res[Q.i] || (Q.res[Q.i] = { tries: 0, hints: 0, ok: false, shown: false, given: [], lim: p.fields.some(f => f.kind === "choice") ? 1 : 2 });
     top(`${lvName(u, Q.lv)} · ${Q.i + 1}/${Q.list.length}`, true);
     const say = Q.say || (Q.i === 0 ? `${lvName(u, Q.lv)} 시작해 볼까? 천천히 해도 돼.` : "다음 문제야. 앞에서 쓴 방법을 떠올려 봐.");
     const done = st.ok || st.shown;
@@ -360,8 +541,10 @@
       ${tutorBox(esc(say), Q.mood)}
       <div class="card m-q"><div class="note">${esc(p.tag || "")}${p.diff ? ` · ${esc(p.diff)}` : ""}</div><div class="m-qt">${fmt(p.q)}</div></div>
       <div class="card">
-        ${p.fields.map((f, j) => `<label class="f m-f">${f.label ? `<span class="m-lab">${fmt(f.label)} =</span>` : ""}<input class="m-in" data-j="${j}" value="${esc(st.given[j] || "")}" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text" ${done ? "readonly" : ""} placeholder="${f.kind === "num" ? "숫자 (분수는 3/2)" : "식 (예: x^2 - 3x + 2)"}"><span class="m-pre" data-p="${j}"></span></label>`).join("")}
-        ${done ? "" : `<div class="m-keys">${["x", "y", "^2", "^3", "^", "(", ")", "+", "-", "/"].map(k => `<button data-k="${k}">${k === "^2" ? "x²" : k === "^3" ? "x³" : k === "-" ? "−" : esc(k)}</button>`).join("")}<button data-k="⌫">⌫</button></div>`}
+        ${p.fields.map((f, j) => f.kind === "choice"
+          ? `<div class="f m-f">${f.label ? `<span class="m-lab">${fmt(f.label)}</span>` : ""}<div class="m-choice">${f.opts.map(o => `<button data-c="${j}" data-o="${esc(o)}" class="${st.given[j] === o ? "on" : ""}" ${done ? "disabled" : ""}>${fmt(o)}</button>`).join("")}</div><input type="hidden" class="m-in" data-j="${j}" value="${esc(st.given[j] || "")}"></div>`
+          : `<label class="f m-f">${f.label ? `<span class="m-lab">${fmt(f.label)} =</span>` : ""}<input class="m-in" data-j="${j}" value="${esc(st.given[j] || "")}" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text" ${done ? "readonly" : ""} placeholder="${esc(PH[f.kind] || PH.poly)}"><span class="m-pre" data-p="${j}"></span></label>`).join("")}
+        ${done || p.fields.every(f => f.kind === "choice") ? "" : `<div class="m-keys">${keysFor(p).map(k => `<button data-k="${esc(k)}">${KEYLAB[k] || esc(k.trim())}</button>`).join("")}<button data-k="⌫">⌫</button></div>`}
         <div class="m-msg" id="msg">${esc(Q.msg || "")}</div>
         ${done ? `<div class="m-sol"><b>${st.ok ? "정답" : "풀이"}</b> ${p.fields.map(f => `${f.label ? fmt(f.label) + " = " : ""}${fmt(fieldShow(f))}`).join(" , ")}${p.sol ? `<div class="note" style="margin-top:6px">${fmt(p.sol)}</div>` : ""}</div>` : ""}
         <div class="m-hints">${(p.hints || []).slice(0, st.hints).map((x, j) => `<div class="m-hint"><b>${["🤔 질문", "💡 실마리", "📝 풀이"][j] || "힌트"}</b> ${fmt(x)}</div>`).join("")}</div>
@@ -372,9 +555,14 @@
         ${!done && (st.tries >= 2 || st.hints >= (p.hints || []).length) ? `<button class="btn ghost small block" id="give" style="margin-top:8px">풀이 보고 넘어가기</button>` : ""}
       </div>`);
     Q.msg = ""; Q.say = ""; Q.mood = "";
-    let last = $view.querySelector(".m-in");
-    const prev = el => { const pv = $view.querySelector(`[data-p="${el.dataset.j}"]`); try { pv.innerHTML = el.value.trim() ? "→ " + fmt(el.value.replace(/\*/g, "×")) : ""; } catch (e) { pv.textContent = ""; } };
-    $view.querySelectorAll(".m-in").forEach(el => { el.addEventListener("focus", () => { last = el; }); el.addEventListener("input", () => prev(el)); prev(el); el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); const b = $view.querySelector("#chk"); if (b) b.click(); } }); });
+    let last = $view.querySelector(".m-in:not([type=hidden])");
+    on("[data-c]", "click", e => {
+      const b = e.currentTarget, j = b.dataset.c;
+      $view.querySelector(`.m-in[data-j="${j}"]`).value = b.dataset.o;
+      $view.querySelectorAll(`[data-c="${j}"]`).forEach(x => x.classList.toggle("on", x === b));
+    });
+    const prev = el => { const pv = $view.querySelector(`[data-p="${el.dataset.j}"]`); if (!pv) return; try { pv.innerHTML = el.value.trim() ? "→ " + fmt(el.value.replace(/\*/g, "×")) : ""; } catch (e) { pv.textContent = ""; } };
+    $view.querySelectorAll(".m-in:not([type=hidden])").forEach(el => { el.addEventListener("focus", () => { last = el; }); el.addEventListener("input", () => prev(el)); prev(el); el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); const b = $view.querySelector("#chk"); if (b) b.click(); } }); });
     on("[data-k]", "click", e => {
       e.preventDefault(); if (!last) return;
       const k = e.currentTarget.dataset.k, el = last, a = el.selectionStart ?? el.value.length, b = el.selectionEnd ?? el.value.length;
@@ -396,7 +584,7 @@
     on("#nx", "click", () => { Q.i++; paintQ(u); });
     function keep() { $view.querySelectorAll(".m-in").forEach(el => { st.given[+el.dataset.j] = el.value; }); }
   }
-  const solo = r => r && r.ok && !r.hints && !r.shown && r.tries <= 2;
+  const solo = r => r && r.ok && !r.hints && !r.shown && r.tries <= (r.lim || 2);
   function logQ(u, p, st) {
     const m = MS();
     m.log.push({ at: Date.now(), u: u.id, lv: Q.lv, tag: p.tag || "", q: p.q, ok: solo(st), tries: st.tries, hints: st.hints, shown: st.shown, given: st.given.slice(), ans: p.fields.map(f => fieldShow(f)) });
@@ -517,7 +705,7 @@
     const title = [...new Set(sheet.map(s => s.u.title))].join(" · ");
     const body = sheet.map(s => `
       <div class="ws-sec"><h3>${esc(s.u.title)} — ${s.lv === "pre" ? "🔗 중3 연결 확인" : s.lv === "think" ? "🧩 생각 문제" : `Lv${s.lv} ${esc(s.u.levels[s.lv - 1].name)} (${DIFF[s.lv]})`}</h3>
-      ${s.list.map(p => { p._no = ++no; return `<div class="ws-prob"><div class="ws-q"><b>${p._no}.</b> ${fmt(p.q)}</div><div class="ws-ans">${p.fields.map(f => `<span>${f.label ? fmt(f.label) + " = " : "답: "}<i></i></span>`).join("")}</div>${opt.space ? `<div class="ws-space"></div>` : ""}</div>`; }).join("")}</div>`).join("");
+      ${s.list.map(p => { p._no = ++no; return `<div class="ws-prob"><div class="ws-q"><b>${p._no}.</b> ${fmt(p.q)}</div><div class="ws-ans">${p.fields.map(f => f.kind === "choice" ? `<span>${f.label ? fmt(f.label) + " : " : ""}${f.opts.map((o, k) => "①②③④⑤"[k] + " " + fmt(o)).join("&nbsp;&nbsp; ")}</span>` : `<span>${f.label ? fmt(f.label) + " = " : "답: "}<i></i></span>`).join("")}</div>${opt.space ? `<div class="ws-space"></div>` : ""}</div>`; }).join("")}</div>`).join("");
     const key = opt.key ? `<div class="ws-key"><h2>정답과 풀이</h2>${sheet.flatMap(s => s.list).map(p => `<div class="ws-k"><b>${p._no}.</b> ${p.fields.map(f => `${f.label ? fmt(f.label) + " = " : ""}${fmt(fieldShow(f))}`).join(" , ")}${keyNote(p)}</div>`).join("")}</div>` : "";
     top("문제지 미리보기", true);
     h(`

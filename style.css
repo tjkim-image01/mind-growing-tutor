@@ -356,3 +356,6 @@ sup { font-size: .72em; line-height: 0; }
   .ws { border: 0; padding: 0; }
   .ws-key { break-before: page; page-break-before: always; border-top: 0; margin-top: 0; }
 }
+.m-choice { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 6px; }
+.m-choice button { text-align: left; padding: 12px 14px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; font: inherit; font-size: 16px; color: var(--ink); }
+.m-choice button.on { border-color: var(--coral); background: var(--coral-soft); font-weight: 600; }
