@@ -52,8 +52,9 @@
   // 새 카테고리 = PACKS 에 파일 목록 + ROUTE_PACK 에 그 카테고리의 길 이름을 적으면 끝.
   const PACKS = {
     english: ["english-data.js?v=15", "english.js?v=11"],
+    math: ["math.js?v=1"],
   };
-  const ROUTE_PACK = { english: "english", call: "english" };
+  const ROUTE_PACK = { english: "english", call: "english", math: "math", mu: "math", mk: "math", mq: "math", mathp: "math", mprint: "math" };
   const packP = {};
   function need(pack) {
     if (!packP[pack]) {
@@ -124,7 +125,7 @@
       <div class="menu">
         <button class="tile wide main" data-go="think"><span class="ic">🌱</span><div><b>생각 키우기</b><br><span>${k.grade === "어른" ? "어른 모드" : "튜터와 문제 풀기"} · 시연 대화 · 식탁 수업 15분</span></div></button>
         <button class="tile wide main eng" data-go="english"><span class="ic">🎥</span><div><b>영어 화상 수업</b><br><span>퓨어데이 튜터와 화상으로 · 따라 말하면 발음 채점 · 녹음·녹화</span></div></button>
-        <button class="tile wide soon" data-go="math"><span class="ic">➗</span><div><b>수학</b> <span class="tag">준비 중</span><br><span>중3 시범부터 · 개념 → 문제 → 막힌 곳 기록</span></div></button>
+        <button class="tile wide main math" data-go="math"><span class="ic">➗</span><div><b>수학 · 고1 공통수학1 예습</b><br><span>쉬움 → 어려움 5단계 · 수학 튜터 · 문제지 PDF · 부모님 보기</span></div></button>
         <button class="tile wide soon" data-go="toefl"><span class="ic">📝</span><div><b>새 토플 (2026 형식)</b> <span class="tag">준비 중</span><br><span>과제 12개 연습 · 1–6 밴드 모의고사</span></div></button>
       </div>
       <h3 class="cat-h">기록 · 도구</h3>
@@ -157,7 +158,7 @@
 
   // ---------- 준비 중 카테고리 (수학 · 토플) ----------
   const SOON = {
-    math: { title: "수학", ic: "➗", lines: ["중3 한 학기 시범부터 만들고 있어요.", "개념 설명 → 계산 문제(끝없이 새로 나와요) → 응용 문제 → 어디서 막혔는지 기록.", "가족 시험 뒤에 학년을 넓혀 가요 (학년마다 그 학년이 배우는 교육과정 기준)."] },
+
     toefl: { title: "새 토플 (2026 형식)", ic: "📝", lines: ["2026년 1월 21일부터 바뀐 새 토플에 맞춰 만들어요.", "읽기·듣기·쓰기·말하기 과제 12개를 하나씩 연습하고, 1–6 밴드 점수로 모의고사를 봐요.", "쓰기·말하기 AI 채점이 필요해서, 2단계(AI 연결)가 붙은 뒤에 열려요."] },
   };
   Object.keys(SOON).forEach(id => {
